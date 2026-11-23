@@ -29,10 +29,10 @@ def bars_for_contract(
     )
 
 
-def lots(*entries: tuple[date, int]) -> pd.DataFrame:
+def lots(*entries: tuple[date, int], symbol: str = "NIFTY") -> pd.DataFrame:
     return pd.DataFrame(
         {
-            "symbol": "NIFTY",
+            "symbol": symbol,
             "effective_from": [e[0] for e in entries],
             "lot_size": [e[1] for e in entries],
         }
@@ -91,6 +91,49 @@ def test_futures_with_nan_strike_are_kept() -> None:
     out = build_instruments(fut, default_lots())
     assert len(out) == 1
     assert out.iloc[0]["instrument_type"] == "FUT"
+    assert pd.isna(out.iloc[0]["strike"])
+
+
+def test_future_and_option_with_same_expiry_stay_separate() -> None:
+    bars = pd.concat(
+        [
+            bars_for_contract([date(2025, 10, 1)], strike=float("nan"), instrument_type="FUT"),
+            bars_for_contract([date(2025, 10, 1)], instrument_type="CE"),
+        ],
+        ignore_index=True,
+    )
+    out = build_instruments(bars, default_lots())
+    assert sorted(out["instrument_type"]) == ["CE", "FUT"]
+
+
+def test_effective_date_boundary_is_inclusive() -> None:
+    bars = bars_for_contract([date(2025, 10, 31), date(2025, 11, 1)])
+    out = build_instruments(bars, lots((date(2015, 1, 1), 25), (date(2025, 11, 1), 75)))
+    old = out[out["lot_size"] == 25].iloc[0]
+    new = out[out["lot_size"] == 75].iloc[0]
+    assert old["last_seen"] == date(2025, 10, 31)
+    assert new["first_seen"] == date(2025, 11, 1)
+
+
+def test_each_symbol_uses_its_own_lot_history() -> None:
+    nifty = bars_for_contract([date(2025, 10, 1)])
+    bank = bars_for_contract([date(2025, 10, 1)]).assign(symbol="BANKNIFTY")
+    table = pd.concat(
+        [
+            lots((date(2015, 1, 1), 25)),
+            lots((date(2015, 1, 1), 15), (date(2025, 12, 1), 30), symbol="BANKNIFTY"),
+        ],
+        ignore_index=True,
+    )
+    out = build_instruments(pd.concat([nifty, bank], ignore_index=True), table)
+    got = dict(zip(out["symbol"], out["lot_size"], strict=True))
+    assert got == {"NIFTY": 25, "BANKNIFTY": 15}
+
+
+def test_symbol_missing_from_lot_table_raises() -> None:
+    bars = bars_for_contract([date(2025, 10, 1)]).assign(symbol="FINNIFTY")
+    with pytest.raises(ValueError, match="FINNIFTY"):
+        build_instruments(bars, default_lots())
 
 
 def test_bar_before_earliest_lot_entry_raises() -> None:
