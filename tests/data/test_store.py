@@ -116,3 +116,14 @@ def test_write_curated_part_id_names_the_file(tmp_path: Path) -> None:
     frame = minimal_daily_bars_frame().assign(raw_file_id="")
     path = store.write_curated("ingest_log", frame, part_id="20250102-fo-failed")
     assert path.name == "part-20250102-fo-failed.parquet"
+
+
+def test_query_partition_reads_only_that_month(tmp_path: Path) -> None:
+    store = DataStore(tmp_path)
+    store.write_curated("daily_bars", minimal_daily_bars_frame())
+    feb = minimal_daily_bars_frame().assign(ts=[date(2025, 2, 3)], raw_file_id="d" * 64)
+    store.write_curated("daily_bars", feb)
+    out = store.query_partition("daily_bars", date(2025, 1, 15), "select ts from daily_bars")
+    assert list(pd.to_datetime(out["ts"]).dt.date) == [date(2025, 1, 2)]
+    empty = store.query_partition("daily_bars", date(2025, 3, 1), "select * from daily_bars")
+    assert empty.empty

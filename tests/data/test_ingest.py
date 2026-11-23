@@ -367,3 +367,67 @@ def test_cli_ingest_exit_code_and_summary(
     for status in ingest_module.STATUSES:
         assert f"{status}=" in summary
     assert f"{statuses[-1]}=1" in summary
+
+
+def _no_store_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_a: object, **_k: object) -> pd.DataFrame:
+        raise AssertionError("store read during F&O ingest")
+
+    monkeypatch.setattr(DataStore, "query", refuse)
+    monkeypatch.setattr(DataStore, "query_partition", refuse)
+
+
+def _fo_closes(store: DataStore) -> pd.Series:
+    rows = store.query("select underlying_close from daily_bars where instrument_type <> 'IDX'")
+    return rows["underlying_close"]
+
+
+def test_passed_underlying_close_fills_without_store_reads(
+    store: DataStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as m:
+        _no_store_reads(m)
+        r = ingest_fo_day(store, date(2025, 1, 2), fetch=_stub_fo, underlying_close=123.5)
+    assert r.status == "ingested"
+    assert (_fo_closes(store) == 123.5).all()
+
+
+def test_standalone_fill_reads_only_the_month_partition(
+    store: DataStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ingest_index_day(store, date(2025, 1, 2), fetch=_stub_index)
+    seen: list[date] = []
+    real = DataStore.query_partition
+
+    def spy(self: DataStore, table: str, day: date, sql: str, params: object = None) -> object:
+        seen.append(day)
+        return real(self, table, day, sql, params)  # type: ignore[arg-type]
+
+    with monkeypatch.context() as m:
+        m.setattr(DataStore, "query", lambda *_a, **_k: pytest.fail("full view queried"))
+        m.setattr(DataStore, "query_partition", spy)
+        ingest_fo_day(store, date(2025, 1, 2), fetch=_stub_fo)
+    assert seen == [date(2025, 1, 2)]
+    assert (_fo_closes(store) == NIFTY_CLOSE).all()
+
+
+def test_standalone_fill_without_index_leaves_nan(store: DataStore) -> None:
+    ingest_fo_day(store, date(2025, 1, 2), fetch=_stub_fo)
+    assert _fo_closes(store).isna().all()
+
+
+def test_ingest_range_threads_index_close_into_fo(
+    store: DataStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as m:
+        _no_store_reads(m)
+        results = ingest_range(
+            store,
+            date(2025, 1, 2),
+            date(2025, 1, 3),
+            log=lambda _s: None,
+            fetch_fo=_stub_fo,
+            fetch_index=_stub_index,
+        )
+    assert [r.status for r in results] == ["ingested"] * 4
+    assert (_fo_closes(store) == NIFTY_CLOSE).all()

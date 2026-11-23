@@ -20,7 +20,6 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from functools import partial
 from typing import Any, Literal, get_args
 
 import httpx
@@ -139,33 +138,52 @@ def ingest_index_day(
     client: httpx.Client | None = None,
 ) -> IngestResult:
     """Ingest the NIFTY and INDIAVIX closes for one trading day."""
+    return _ingest_index(store, day, fetch, client)[0]
+
+
+def _ingest_index(
+    store: DataStore, day: date, fetch: Callable[..., bytes], client: httpx.Client | None
+) -> tuple[IngestResult, float | None]:
+    """Ingest the index file; also return the NIFTY close when this call parsed it."""
     if not is_trading_day(day):
-        return _skipped(day)
+        return _skipped(day), None
     _, filename = index_close_url(day)
     _, content = _read_existing(store, INDEX_RAW_SOURCE, day, filename)
     if not content:
         try:
             content = fetch(day, client=client)
         except IndexCloseUnavailable as err:
-            return _not_obtained(day, err)
+            return _not_obtained(day, err), None
     problem = validate_index_close(content)
-    result, _ = _curate(store, day, INDEX_RAW_SOURCE, filename, content, problem, parse_index_close)
-    return result
-
-
-def _fill_underlying_close(store: DataStore, frame: pd.DataFrame) -> pd.DataFrame:
-    """Fill missing ``underlying_close`` from the NIFTY index close stored for the same day."""
-    closes = store.query(
-        "select ts, close from daily_bars where instrument_type = 'IDX' and symbol = 'NIFTY'"
+    result, frame = _curate(
+        store, day, INDEX_RAW_SOURCE, filename, content, problem, parse_index_close
     )
-    if closes.empty:
+    if frame is None:
+        return result, None
+    nifty = frame.loc[(frame["symbol"] == "NIFTY") & (frame["ts"] == day), "close"]
+    return result, float(nifty.iloc[0]) if len(nifty) else None
+
+
+def _stored_nifty_close(store: DataStore, day: date) -> float | None:
+    """The NIFTY index close for ``day`` read from that day's month partition only."""
+    closes = store.query_partition(
+        "daily_bars",
+        day,
+        "select close from daily_bars "
+        "where instrument_type = 'IDX' and symbol = 'NIFTY' and cast(ts as date) = ?",
+        [day],
+    )
+    return float(closes["close"].iloc[0]) if len(closes) else None
+
+
+def _fill_underlying_close(frame: pd.DataFrame, day: date, close: float | None) -> pd.DataFrame:
+    """Fill missing ``underlying_close`` on rows dated ``day`` with the NIFTY index close."""
+    if close is None:
         return frame
-    by_day = {
-        pd.Timestamp(t).date(): float(c) for t, c in zip(closes["ts"], closes["close"], strict=True)
-    }
-    fill = frame["ts"].map(by_day).astype("float64")
     out = frame.copy()
-    out["underlying_close"] = out["underlying_close"].astype("float64").fillna(fill)
+    on_day = out["ts"] == day
+    filled = out["underlying_close"].astype("float64")
+    out["underlying_close"] = filled.where(~(on_day & filled.isna()), close)
     return out
 
 
@@ -175,8 +193,14 @@ def ingest_fo_day(
     *,
     fetch: Callable[..., BhavcopyDownload] = fetch_bhavcopy,
     client: httpx.Client | None = None,
+    underlying_close: float | None = None,
 ) -> IngestResult:
-    """Ingest the F&O bhavcopy for one trading day (stored UDiFF, then stored legacy, then GET)."""
+    """Ingest the F&O bhavcopy for one trading day (stored UDiFF, then stored legacy, then GET).
+
+    Legacy files carry no underlying price, so missing ``underlying_close`` values are filled
+    with the NIFTY index close for the day: ``underlying_close`` when given (``ingest_range``
+    passes the close it just parsed), otherwise read from that day's month partition.
+    """
     if not is_trading_day(day):
         return _skipped(day)
     filename, content = _read_existing(
@@ -190,7 +214,13 @@ def ingest_fo_day(
         filename, content = download.filename, download.content
 
     def parse(data: bytes, raw: Any) -> pd.DataFrame:
-        return _fill_underlying_close(store, parse_bhavcopy(data, raw))
+        frame = parse_bhavcopy(data, raw)
+        if frame.empty or not frame["underlying_close"].isna().any():
+            return frame
+        close = underlying_close
+        if close is None:
+            close = _stored_nifty_close(store, day)
+        return _fill_underlying_close(frame, day, close)
 
     problem = validate_bhavcopy(content, filename)
     result, _ = _curate(store, day, FO_RAW_SOURCE, filename, content, problem, parse)
@@ -263,10 +293,16 @@ def ingest_range(
     try:
         for offset in range((end - start).days + 1):
             day = start + timedelta(days=offset)
-            steps: tuple[tuple[str, Callable[[], IngestResult]], ...] = (
-                ("index", partial(ingest_index_day, store, day, fetch=index, client=client)),
-                ("fo", partial(ingest_fo_day, store, day, fetch=fo, client=client)),
-            )
+            close: list[float | None] = [None]
+
+            def index_step(day: date = day, close: list[float | None] = close) -> IngestResult:
+                result, close[0] = _ingest_index(store, day, index, client)
+                return result
+
+            def fo_step(day: date = day, close: list[float | None] = close) -> IngestResult:
+                return ingest_fo_day(store, day, fetch=fo, client=client, underlying_close=close[0])
+
+            steps = (("index", index_step), ("fo", fo_step))
             for label, step in steps:
                 before = fetches
                 result = _guarded(day, step)

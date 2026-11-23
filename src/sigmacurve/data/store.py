@@ -116,20 +116,40 @@ class DataStore:
         con = duckdb.connect(":memory:")
         try:
             for table in CURATED_TABLES:
-                directory = self.root / "curated" / table
-                if any(directory.glob("**/*.parquet")):
-                    glob = (directory / "**" / "*.parquet").as_posix()
-                    con.execute(
-                        f"create view {table} as "
-                        f"select * from read_parquet('{glob}', union_by_name=true)"
-                    )
-                else:
-                    columns = (
-                        DAILY_BARS_COLUMNS if table == "daily_bars" else ("ts", *REQUIRED_COLUMNS)
-                    )
-                    empty = pd.DataFrame({c: pd.Series(dtype="object") for c in columns})
-                    con.register(f"_empty_{table}", empty)
-                    con.execute(f"create view {table} as select * from _empty_{table}")
+                _create_view(con, table, self.root / "curated" / table, "**/*.parquet")
             return con.execute(sql, list(params) if params else None).df()
         finally:
             con.close()
+
+    def query_partition(
+        self, table: str, day: date, sql: str, params: Sequence[object] | None = None
+    ) -> pd.DataFrame:
+        """Like ``query`` but the only view is ``table``, over the one month containing ``day``.
+
+        Reads ``curated/<table>/YYYY/MM/*.parquet`` and nothing else, so the cost does not
+        grow with the size of the table.
+        """
+        directory = self.root / "curated" / table / f"{day.year:04d}" / f"{day.month:02d}"
+        con = duckdb.connect(":memory:")
+        try:
+            _create_view(con, table, directory, "*.parquet")
+            return con.execute(sql, list(params) if params else None).df()
+        finally:
+            con.close()
+
+
+def _create_view(con: duckdb.DuckDBPyConnection, table: str, directory: Path, pattern: str) -> None:
+    """Create view ``table`` over the Parquet files matching ``pattern`` under ``directory``.
+
+    With no matching files the view is empty but still has the table's columns.
+    """
+    if any(directory.glob(pattern)):
+        glob = (directory / pattern).as_posix()
+        con.execute(
+            f"create view {table} as select * from read_parquet('{glob}', union_by_name=true)"
+        )
+        return
+    columns = DAILY_BARS_COLUMNS if table == "daily_bars" else ("ts", *REQUIRED_COLUMNS)
+    empty = pd.DataFrame({c: pd.Series(dtype="object") for c in columns})
+    con.register(f"_empty_{table}", empty)
+    con.execute(f"create view {table} as select * from _empty_{table}")
