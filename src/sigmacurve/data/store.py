@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -82,8 +83,11 @@ class DataStore:
             written.append(path)
         return written[0]
 
-    def query(self, sql: str) -> pd.DataFrame:
-        """Run SQL over a view per curated table; tables without files are empty views."""
+    def query(self, sql: str, params: Sequence[object] | None = None) -> pd.DataFrame:
+        """Run SQL over a view per curated table; tables without files are empty views.
+
+        ``params`` bind to ``?`` placeholders in ``sql``.
+        """
         con = duckdb.connect(":memory:")
         try:
             for table in CURATED_TABLES:
@@ -101,6 +105,6 @@ class DataStore:
                     empty = pd.DataFrame({c: pd.Series(dtype="object") for c in columns})
                     con.register(f"_empty_{table}", empty)
                     con.execute(f"create view {table} as select * from _empty_{table}")
-            return con.execute(sql).df()
+            return con.execute(sql, list(params) if params else None).df()
         finally:
             con.close()

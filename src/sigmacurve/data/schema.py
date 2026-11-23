@@ -42,6 +42,18 @@ INSTRUMENTS_COLUMNS: tuple[str, ...] = (
     "raw_file_id",
 )
 
+DATA_QUALITY_COLUMNS: tuple[str, ...] = (
+    "ts",
+    "symbol",
+    "source",
+    "check",
+    "detail",
+    "source_ingested_at",
+    "ingested_at",
+    "data_version",
+    "raw_file_id",
+)
+
 CURATED_TABLES: tuple[str, ...] = (
     "daily_bars",
     "intraday_bars",

@@ -1,4 +1,4 @@
-"""Command line: ``python -m sigmacurve.data ingest|instruments``."""
+"""Command line: ``python -m sigmacurve.data ingest|instruments|quality``."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 
 from sigmacurve.data.ingest import ingest_range, rebuild_instruments
+from sigmacurve.data.quality import coverage_summary, write_quality_report
 from sigmacurve.data.settings import Settings
 from sigmacurve.data.store import DataStore
 
@@ -20,7 +21,10 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--from", dest="start", type=date.fromisoformat, required=True)
     ingest.add_argument("--to", dest="end", type=date.fromisoformat, required=True)
     instruments = sub.add_parser("instruments", help="rebuild the contract master")
-    for p in (ingest, instruments):
+    quality = sub.add_parser("quality", help="write the missing-day report and print coverage")
+    quality.add_argument("--from", dest="start", type=date.fromisoformat, required=True)
+    quality.add_argument("--to", dest="end", type=date.fromisoformat, required=True)
+    for p in (ingest, instruments, quality):
         p.add_argument("--root", type=Path, default=None, help="data root (default: settings)")
     return parser
 
@@ -32,6 +36,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         results = ingest_range(store, args.start, args.end)
         counts = Counter(r.status for r in results)
         print("summary: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+    elif args.command == "quality":
+        write_quality_report(store, args.start, args.end)
+        for key, value in coverage_summary(store, args.start, args.end).items():
+            print(f"{key}: {value}")
     else:
         print(f"instruments: {rebuild_instruments(store)} rows")
     return 0
