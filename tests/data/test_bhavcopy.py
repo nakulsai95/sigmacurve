@@ -7,11 +7,17 @@ from pathlib import Path
 
 import pytest
 
-from sigmacurve.data.nse_bhavcopy import parse_legacy_csv, unzip_single
+from sigmacurve.data.nse_bhavcopy import (
+    parse_bhavcopy,
+    parse_legacy_csv,
+    parse_udiff,
+    unzip_single,
+)
 from sigmacurve.data.schema import DAILY_BARS_COLUMNS, DATA_VERSION
 from sigmacurve.data.store import RawFile
 
 FIXTURE = Path(__file__).parent / "fixtures" / "fo02JAN2025bhav.csv"
+UDIFF_FIXTURE = Path(__file__).parent / "fixtures" / "BhavCopy_NSE_FO_0_0_0_20260703_F_0000.csv"
 
 
 def _zip(members: dict[str, bytes]) -> bytes:
@@ -25,6 +31,11 @@ def _zip(members: dict[str, bytes]) -> bytes:
 @pytest.fixture
 def fixture_bytes() -> bytes:
     return FIXTURE.read_bytes()
+
+
+@pytest.fixture
+def udiff_bytes() -> bytes:
+    return UDIFF_FIXTURE.read_bytes()
 
 
 @pytest.fixture
@@ -115,3 +126,69 @@ def test_unzip_single_rejects_multiple_members() -> None:
 def test_unzip_single_rejects_empty_zip() -> None:
     with pytest.raises(ValueError, match="exactly one"):
         unzip_single(_zip({}))
+
+
+def test_parse_udiff_keeps_only_requested_symbols(udiff_bytes: bytes, raw: RawFile) -> None:
+    df = parse_udiff(udiff_bytes, raw)
+    assert set(df["symbol"]) == {"NIFTY"}
+    assert len(df) == 6
+
+
+def test_parse_udiff_symbols_argument(udiff_bytes: bytes, raw: RawFile) -> None:
+    df = parse_udiff(udiff_bytes, raw, symbols=("BANKNIFTY",))
+    assert len(df) == 2
+    assert set(df["symbol"]) == {"BANKNIFTY"}
+    assert set(df["instrument_type"]) == {"FUT", "CE"}
+
+
+def test_parse_udiff_future_has_nan_strike(udiff_bytes: bytes, raw: RawFile) -> None:
+    df = parse_udiff(udiff_bytes, raw)
+    fut = df[df["instrument_type"] == "FUT"]
+    assert len(fut) == 2
+    assert fut["strike"].isna().all()
+    assert fut["expiry"].notna().all()
+
+
+def test_parse_udiff_option_row_values(udiff_bytes: bytes, raw: RawFile) -> None:
+    df = parse_udiff(udiff_bytes, raw)
+    rows = df[(df["instrument_type"] == "CE") & (df["strike"] == 24000.0)]
+    row = rows[rows["expiry"] == dt.date(2026, 7, 7)].iloc[0]
+    assert row["ts"] == dt.date(2026, 7, 3)
+    assert row["open"] == 332.9
+    assert row["high"] == 391.75
+    assert row["low"] == 280.8
+    assert row["close"] == 300.0
+    assert row["settle"] == 300.0
+    assert row["volume"] == 254199
+    assert row["open_interest"] == 4515810
+    assert row["change_in_oi"] == -1030575
+    assert row["underlying_close"] == 24270.85
+    assert row["source"] == "nse_bhavcopy_udiff"
+    assert row["raw_file_id"] == raw.id
+    assert row["data_version"] == DATA_VERSION
+
+
+def test_parse_udiff_column_set_is_exact(udiff_bytes: bytes, raw: RawFile) -> None:
+    assert tuple(parse_udiff(udiff_bytes, raw).columns) == DAILY_BARS_COLUMNS
+
+
+def test_parse_udiff_accepts_zip_bytes(udiff_bytes: bytes, raw: RawFile) -> None:
+    zipped = _zip({"BhavCopy_NSE_FO_0_0_0_20260703_F_0000.csv": udiff_bytes})
+    assert len(parse_udiff(zipped, raw)) == 6
+
+
+def test_parse_udiff_no_matching_symbol_gives_empty_frame(udiff_bytes: bytes, raw: RawFile) -> None:
+    df = parse_udiff(udiff_bytes, raw, symbols=("MIDCPNIFTY",))
+    assert df.empty
+    assert tuple(df.columns) == DAILY_BARS_COLUMNS
+
+
+def test_dispatch_by_date(fixture_bytes: bytes, udiff_bytes: bytes, raw: RawFile) -> None:
+    assert (
+        parse_bhavcopy(fixture_bytes, raw, dt.date(2026, 6, 30))["source"].iloc[0]
+        == "nse_bhavcopy_legacy"
+    )
+    assert (
+        parse_bhavcopy(udiff_bytes, raw, dt.date(2026, 7, 1))["source"].iloc[0]
+        == "nse_bhavcopy_udiff"
+    )

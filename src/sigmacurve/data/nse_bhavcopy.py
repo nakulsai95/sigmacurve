@@ -1,10 +1,10 @@
-"""Parser for the legacy NSE F&O bhavcopy CSV (published before July 2026)."""
+"""Parsers for NSE F&O bhavcopy: legacy CSV (before July 2026) and UDiFF (from July 2026)."""
 
 from __future__ import annotations
 
 import io
 import zipfile
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import numpy as np
 import pandas as pd
@@ -12,9 +12,31 @@ import pandas as pd
 from sigmacurve.data.schema import DAILY_BARS_COLUMNS, DATA_VERSION
 from sigmacurve.data.store import RawFile
 
-SOURCE = "nse_bhavcopy_legacy"
+LEGACY_SOURCE = "nse_bhavcopy_legacy"
+UDIFF_SOURCE = "nse_bhavcopy_udiff"
+UDIFF_START = date(2026, 7, 1)
 _ZIP_MAGIC = b"PK"
 _INDEX_INSTRUMENTS = ("FUTIDX", "OPTIDX")
+_UDIFF_INDEX_INSTRUMENTS = ("IDF", "IDO")
+
+# UDiFF column name -> role used by parse_udiff; the only place the layout is encoded.
+_UDIFF_COLUMNS = {
+    "ts": "TradDt",
+    "instrument": "FinInstrmTp",
+    "symbol": "TckrSymb",
+    "expiry": "XpryDt",
+    "strike": "StrkPric",
+    "option_type": "OptnTp",
+    "open": "OpnPric",
+    "high": "HghPric",
+    "low": "LwPric",
+    "close": "ClsPric",
+    "settle": "SttlmPric",
+    "volume": "TtlTradgVol",
+    "open_interest": "OpnIntrst",
+    "change_in_oi": "ChngInOpnIntrst",
+    "underlying_close": "UndrlygPric",
+}
 
 
 def unzip_single(content: bytes) -> bytes:
@@ -26,18 +48,31 @@ def unzip_single(content: bytes) -> bytes:
         return zf.read(names[0])
 
 
-def _dates(series: pd.Series) -> pd.Series:
-    return pd.to_datetime(series.str.strip(), format="%d-%b-%Y").dt.date
+def _read_csv(content: bytes) -> pd.DataFrame:
+    """Read bhavcopy bytes (raw CSV or zip), dropping trailing-comma phantom columns."""
+    if content.startswith(_ZIP_MAGIC):
+        content = unzip_single(content)
+    src = pd.read_csv(io.BytesIO(content), skipinitialspace=True, index_col=False)
+    return src.loc[:, [c for c in src.columns if not c.startswith("Unnamed")]]
+
+
+def _finish(out: pd.DataFrame, source: str, raw: RawFile) -> pd.DataFrame:
+    out["source"] = source
+    out["ingested_at"] = datetime.now(UTC)
+    out["data_version"] = DATA_VERSION
+    out["raw_file_id"] = raw.id
+    return out.loc[:, list(DAILY_BARS_COLUMNS)].reset_index(drop=True)
+
+
+def _dates(series: pd.Series, fmt: str = "%d-%b-%Y") -> pd.Series:
+    return pd.to_datetime(series.str.strip(), format=fmt).dt.date
 
 
 def parse_legacy_csv(
     content: bytes, raw: RawFile, *, symbols: tuple[str, ...] = ("NIFTY",)
 ) -> pd.DataFrame:
     """Parse legacy bhavcopy bytes (raw CSV or zip) into the daily_bars schema."""
-    if content.startswith(_ZIP_MAGIC):
-        content = unzip_single(content)
-    src = pd.read_csv(io.BytesIO(content), skipinitialspace=True, index_col=False)
-    src = src.loc[:, [c for c in src.columns if not c.startswith("Unnamed")]]
+    src = _read_csv(content)
     src = src[src["INSTRUMENT"].isin(_INDEX_INSTRUMENTS) & src["SYMBOL"].isin(symbols)]
 
     is_fut = src["INSTRUMENT"] == "FUTIDX"
@@ -57,10 +92,43 @@ def parse_legacy_csv(
             "open_interest": src["OPEN_INT"].astype("int64"),
             "change_in_oi": src["CHG_IN_OI"].astype("int64"),
             "underlying_close": np.nan,
-            "source": SOURCE,
-            "ingested_at": datetime.now(UTC),
-            "data_version": DATA_VERSION,
-            "raw_file_id": raw.id,
         }
     )
-    return out.loc[:, list(DAILY_BARS_COLUMNS)].reset_index(drop=True)
+    return _finish(out, LEGACY_SOURCE, raw)
+
+
+def parse_udiff(
+    content: bytes, raw: RawFile, *, symbols: tuple[str, ...] = ("NIFTY",)
+) -> pd.DataFrame:
+    """Parse UDiFF bhavcopy bytes (raw CSV or zip) into the daily_bars schema."""
+    c = _UDIFF_COLUMNS
+    src = _read_csv(content)
+    src = src[src[c["instrument"]].isin(_UDIFF_INDEX_INSTRUMENTS) & src[c["symbol"]].isin(symbols)]
+
+    is_fut = src[c["instrument"]] == "IDF"
+    out = pd.DataFrame(
+        {
+            "ts": _dates(src[c["ts"]], "%Y-%m-%d"),
+            "symbol": src[c["symbol"]].astype(str),
+            "instrument_type": np.where(is_fut, "FUT", src[c["option_type"]].astype(str)),
+            "expiry": _dates(src[c["expiry"]], "%Y-%m-%d"),
+            "strike": src[c["strike"]].astype("float64").where(~is_fut, np.nan),
+            "open": src[c["open"]].astype("float64"),
+            "high": src[c["high"]].astype("float64"),
+            "low": src[c["low"]].astype("float64"),
+            "close": src[c["close"]].astype("float64"),
+            "settle": src[c["settle"]].astype("float64"),
+            "volume": src[c["volume"]].astype("int64"),
+            "open_interest": src[c["open_interest"]].astype("int64"),
+            "change_in_oi": src[c["change_in_oi"]].astype("int64"),
+            "underlying_close": src[c["underlying_close"]].astype("float64"),
+        }
+    )
+    return _finish(out, UDIFF_SOURCE, raw)
+
+
+def parse_bhavcopy(content: bytes, raw: RawFile, day: date) -> pd.DataFrame:
+    """Parse a bhavcopy file with the parser matching the format in force on ``day``."""
+    if day < UDIFF_START:
+        return parse_legacy_csv(content, raw)
+    return parse_udiff(content, raw)
