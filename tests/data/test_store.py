@@ -84,3 +84,35 @@ def test_has_curated_false_before_write_true_after(tmp_path: Path) -> None:
     store.write_curated("daily_bars", minimal_daily_bars_frame())
     assert store.has_curated("daily_bars", "a" * 64)
     assert not store.has_curated("daily_bars", "b" * 64)
+
+
+def test_write_curated_leaves_no_tmp_file(tmp_path: Path) -> None:
+    store = DataStore(tmp_path)
+    path = store.write_curated("daily_bars", minimal_daily_bars_frame())
+    assert path.exists()
+    assert not list((tmp_path / "curated").rglob("*.tmp"))
+
+
+def test_leftover_tmp_file_is_ignored(tmp_path: Path) -> None:
+    store = DataStore(tmp_path)
+    store.write_curated("daily_bars", minimal_daily_bars_frame())
+    month = tmp_path / "curated" / "daily_bars" / "2025" / "01"
+    other = minimal_daily_bars_frame().assign(raw_file_id="c" * 64)
+    other.to_parquet(month / f"part-{'c' * 12}.parquet.tmp", index=False)
+    assert not store.has_curated("daily_bars", "c" * 64)
+    assert int(store.query("select count(*) n from daily_bars")["n"][0]) == 1
+
+
+def test_raw_file_describes_without_writing(tmp_path: Path) -> None:
+    store = DataStore(tmp_path)
+    raw = store.raw_file("nse_index", date(2025, 1, 2), "x.csv", b"abc")
+    assert raw.id == hashlib.sha256(b"abc").hexdigest()
+    assert raw.path == store.raw_path("nse_index", date(2025, 1, 2), "x.csv")
+    assert not raw.path.exists()
+
+
+def test_write_curated_part_id_names_the_file(tmp_path: Path) -> None:
+    store = DataStore(tmp_path)
+    frame = minimal_daily_bars_frame().assign(raw_file_id="")
+    path = store.write_curated("ingest_log", frame, part_id="20250102-fo-failed")
+    assert path.name == "part-20250102-fo-failed.parquet"

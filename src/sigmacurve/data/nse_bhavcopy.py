@@ -16,6 +16,9 @@ LEGACY_SOURCE = "nse_bhavcopy_legacy"
 UDIFF_SOURCE = "nse_bhavcopy_udiff"
 UDIFF_START = date(2026, 7, 1)
 _ZIP_MAGIC = b"PK"
+_UDIFF_PREFIX = "BhavCopy_NSE_FO"
+_LEGACY_HEADER = b"INSTRUMENT,SYMBOL,EXPIRY_DT"
+_UDIFF_HEADER = b"TradDt,BizDt,Sgmt"
 _INDEX_INSTRUMENTS = ("FUTIDX", "OPTIDX")
 _UDIFF_INDEX_INSTRUMENTS = ("IDF", "IDO")
 
@@ -46,6 +49,32 @@ def unzip_single(content: bytes) -> bytes:
         if len(names) != 1:
             raise ValueError(f"expected exactly one member in zip, found {len(names)}")
         return zf.read(names[0])
+
+
+def is_udiff_filename(filename: str) -> bool:
+    """True for a UDiFF bhavcopy filename; the parser is chosen from the stored filename."""
+    return filename.startswith(_UDIFF_PREFIX)
+
+
+def validate_bhavcopy(content: bytes, filename: str) -> str:
+    """Check downloaded bhavcopy bytes before they are stored; return the problem or "".
+
+    The content must be a zip with exactly one member whose header line carries the columns
+    of the format implied by ``filename``. This catches HTML error pages served with 200.
+    """
+    if not content.startswith(_ZIP_MAGIC):
+        return f"not a zip archive (starts with {content[:16]!r})"
+    try:
+        member = unzip_single(content)
+    except zipfile.BadZipFile as err:
+        return f"corrupt zip archive: {err}"
+    except ValueError as err:
+        return str(err)
+    header = member.split(b"\n", 1)[0]
+    expected = _UDIFF_HEADER if is_udiff_filename(filename) else _LEGACY_HEADER
+    if expected not in header:
+        return f"header lacks {expected.decode()}: {header[:80]!r}"
+    return ""
 
 
 def _read_csv(content: bytes) -> pd.DataFrame:
@@ -129,6 +158,6 @@ def parse_udiff(
 
 def parse_bhavcopy(content: bytes, raw: RawFile) -> pd.DataFrame:
     """Parse a bhavcopy file, choosing the parser from the stored filename."""
-    if raw.filename.startswith("BhavCopy_NSE_FO"):
+    if is_udiff_filename(raw.filename):
         return parse_udiff(content, raw)
     return parse_legacy_csv(content, raw)

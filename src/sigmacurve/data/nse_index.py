@@ -24,6 +24,16 @@ _COLUMNS = {
 }
 
 
+_HEADER_START = b"Index Name,Index Date"
+
+
+def validate_index_close(content: bytes) -> str:
+    """Check downloaded index-close bytes before they are stored; return the problem or ""."""
+    if not content.startswith(_HEADER_START):
+        return f"does not start with {_HEADER_START.decode()}: {content[:40]!r}"
+    return ""
+
+
 def _numbers(series: pd.Series) -> pd.Series:
     """Parse numeric cells ('.06', '-.33'); '-' and blanks become NaN."""
     return pd.to_numeric(series, errors="coerce").astype("float64")

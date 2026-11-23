@@ -32,24 +32,26 @@ _sleep = time.sleep
 class _DayUnavailable(Exception):  # noqa: N818 - base for the named exceptions below
     """A per-day archive file could not be obtained (holiday, not published, or server failure)."""
 
-    def __init__(self, what: str, day: date, status: int) -> None:
+    def __init__(self, what: str, day: date, status: int, detail: str = "") -> None:
         super().__init__(f"{what} for {day.isoformat()} unavailable (status {status})")
         self.day = day
+        # HTTP status of the last attempt; 0 when the last attempt was a transport error.
         self.status = status
+        self.detail = detail or f"HTTP {status}"
 
 
 class BhavcopyUnavailable(_DayUnavailable):  # noqa: N818 - name fixed by the plan
     """The bhavcopy for a day could not be obtained."""
 
-    def __init__(self, day: date, status: int) -> None:
-        super().__init__("bhavcopy", day, status)
+    def __init__(self, day: date, status: int, detail: str = "") -> None:
+        super().__init__("bhavcopy", day, status, detail)
 
 
 class IndexCloseUnavailable(_DayUnavailable):  # noqa: N818 - name fixed by the ruling
     """The index close file for a day could not be obtained."""
 
-    def __init__(self, day: date, status: int) -> None:
-        super().__init__("index close file", day, status)
+    def __init__(self, day: date, status: int, detail: str = "") -> None:
+        super().__init__("index close file", day, status, detail)
 
 
 @dataclass(frozen=True)
@@ -81,32 +83,32 @@ def index_close_url(day: date) -> tuple[str, str]:
 def _request_with_retries(
     send: Callable[[httpx.Client], httpx.Response],
     client: httpx.Client | None,
-    fail: Callable[[int], Exception],
+    fail: Callable[[int, str], Exception],
     min_body: int,
 ) -> bytes:
-    """Run a request with retry on 5xx and transport errors; raise fail(status) on failure."""
+    """Run a request with retry on 5xx and transport errors; raise fail(status, detail)."""
     own = client is None
     http = client if client is not None else _new_client()
     try:
-        status = 0
+        status, detail = 0, ""
         for attempt in range(_ATTEMPTS):
             try:
                 response = send(http)
-                status = response.status_code
-            except httpx.TransportError:
-                status = 0
+                status, detail = response.status_code, f"HTTP {response.status_code}"
+            except httpx.TransportError as err:
+                status, detail = 0, f"{type(err).__name__}: {err}"
             else:
                 if status == 404:
-                    raise fail(status)
+                    raise fail(status, detail)
                 if status < 400:
                     if len(response.content) < min_body:
-                        raise fail(status)
+                        raise fail(status, f"{detail} with {len(response.content)}-byte body")
                     return response.content
                 if status < 500:
-                    raise fail(status)
+                    raise fail(status, detail)
             if attempt < _ATTEMPTS - 1:
                 _sleep(_BACKOFF_SECONDS[attempt])
-        raise fail(status)
+        raise fail(status, detail)
     finally:
         if own:
             http.close()
@@ -120,7 +122,7 @@ def _get_bhavcopy(day: date, url: str, client: httpx.Client | None) -> bytes:
     return _request_with_retries(
         lambda http: http.get(url),
         client,
-        lambda status: BhavcopyUnavailable(day, status),
+        lambda status, detail: BhavcopyUnavailable(day, status, detail),
         _MIN_BODY_BYTES,
     )
 
@@ -149,6 +151,6 @@ def fetch_index_close(day: date, *, client: httpx.Client | None = None) -> bytes
     return _request_with_retries(
         lambda http: http.get(url),
         client,
-        lambda status: IndexCloseUnavailable(day, status),
+        lambda status, detail: IndexCloseUnavailable(day, status, detail),
         _MIN_BODY_BYTES,
     )

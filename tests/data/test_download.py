@@ -171,3 +171,27 @@ def test_index_close_retries_three_times(sleeps: list[float]) -> None:
         fetch_index_close(date(2025, 1, 2), client=_client(handler))
     assert exc.value.status == 503
     assert len(calls) == 3 and sleeps == [2, 4]
+
+
+def test_unavailable_carries_detail_for_http_status(sleeps: list[float]) -> None:
+    client = _client(lambda r: httpx.Response(503))
+    with pytest.raises(IndexCloseUnavailable) as exc:
+        fetch_index_close(date(2025, 1, 2), client=client)
+    assert exc.value.detail == "HTTP 503"
+
+
+def test_unavailable_carries_detail_for_transport_error(sleeps: list[float]) -> None:
+    def handler(r: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("boom")
+
+    with pytest.raises(BhavcopyUnavailable) as exc:
+        fetch_bhavcopy(date(2025, 1, 2), client=_client(handler))
+    assert exc.value.status == 0
+    assert exc.value.detail == "ConnectError: boom"
+
+
+def test_short_body_detail_names_the_size(sleeps: list[float]) -> None:
+    client = _client(lambda r: httpx.Response(200, content=b"x" * 10))
+    with pytest.raises(IndexCloseUnavailable) as exc:
+        fetch_index_close(date(2025, 1, 2), client=client)
+    assert exc.value.detail == "HTTP 200 with 10-byte body"

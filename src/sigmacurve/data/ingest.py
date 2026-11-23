@@ -1,4 +1,17 @@
-"""Idempotent ingest of NSE index and F&O daily files into the curated store."""
+"""Resumable, idempotent ingest of NSE index and F&O daily files into the curated store.
+
+Per trading day the index file is ingested first, then the F&O bhavcopy. For each file:
+
+1. If a raw file for the day is already on disk it is read from there (no network);
+   otherwise it is downloaded.
+2. The bytes are validated (zip/header checks); invalid content is never stored.
+3. If curated rows from those exact bytes exist, the day is ``already_present``.
+4. The bytes are parsed; zero rows for the requested symbols is ``no_rows`` and nothing is
+   stored. Otherwise the raw file is stored and the curated rows written.
+
+Every outcome other than ingested / already_present / not_trading_day is also written to the
+curated ``ingest_log`` table so a long backfill can be audited and resumed.
+"""
 
 from __future__ import annotations
 
@@ -6,28 +19,49 @@ import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, timedelta
-from typing import Any, Literal
+from datetime import UTC, date, datetime, timedelta
+from functools import partial
+from typing import Any, Literal, get_args
 
 import httpx
 import pandas as pd
 
 from sigmacurve.data.calendar import is_trading_day
 from sigmacurve.data.instruments import build_instruments, load_lot_sizes
-from sigmacurve.data.nse_bhavcopy import parse_bhavcopy
+from sigmacurve.data.nse_bhavcopy import parse_bhavcopy, validate_bhavcopy
 from sigmacurve.data.nse_download import (
     NSE_HEADERS,
     BhavcopyDownload,
     BhavcopyUnavailable,
     IndexCloseUnavailable,
+    bhavcopy_url,
     fetch_bhavcopy,
     fetch_index_close,
     index_close_url,
+    legacy_bhavcopy_url,
 )
-from sigmacurve.data.nse_index import parse_index_close
+from sigmacurve.data.nse_index import parse_index_close, validate_index_close
+from sigmacurve.data.schema import DATA_VERSION, INGEST_LOG_COLUMNS
 from sigmacurve.data.store import DataStore
 
-Status = Literal["ingested", "already_present", "unavailable", "not_trading_day"]
+Status = Literal[
+    "ingested",
+    "already_present",
+    "unavailable",
+    "failed",
+    "invalid_content",
+    "no_rows",
+    "not_trading_day",
+]
+STATUSES: tuple[Status, ...] = get_args(Status)
+# Outcomes that need a human look; the CLI exits non-zero when any day ends in one of these.
+ERROR_STATUSES: frozenset[Status] = frozenset({"failed", "invalid_content"})
+_UNLOGGED: frozenset[Status] = frozenset({"ingested", "already_present", "not_trading_day"})
+
+INDEX_RAW_SOURCE = "nse_index"
+FO_RAW_SOURCE = "nse_bhavcopy"
+_STEP_SOURCE = {"index": INDEX_RAW_SOURCE, "fo": FO_RAW_SOURCE}
+_STEP_SYMBOL = {"index": "*", "fo": "NIFTY"}
 
 _NETWORK_PAUSE_SECONDS = 0.5
 _TIMEOUT_SECONDS = 30
@@ -41,14 +75,60 @@ class IngestResult:
     status: Status
     rows: int
     raw_file_id: str | None
+    detail: str = ""  # HTTP status, exception text or validation problem; "" when none
+
+
+def _print(line: str) -> None:
+    print(line, flush=True)
 
 
 def _skipped(day: date) -> IngestResult:
     return IngestResult(day, "not_trading_day", 0, None)
 
 
-def _unavailable(day: date) -> IngestResult:
-    return IngestResult(day, "unavailable", 0, None)
+def _not_obtained(day: date, err: BhavcopyUnavailable | IndexCloseUnavailable) -> IngestResult:
+    """404 means NSE has no file for the day; anything else (5xx, transport) is a failure."""
+    status: Status = "unavailable" if err.status == 404 else "failed"
+    return IngestResult(day, status, 0, None, err.detail)
+
+
+def _read_existing(store: DataStore, source: str, day: date, *filenames: str) -> tuple[str, bytes]:
+    """The first of ``filenames`` already stored as a raw file for the day, or ("", b"")."""
+    for filename in filenames:
+        path = store.raw_path(source, day, filename)
+        if path.exists():
+            return filename, path.read_bytes()
+    return "", b""
+
+
+def _curate(
+    store: DataStore,
+    day: date,
+    source: str,
+    filename: str,
+    content: bytes,
+    problem: str,
+    parse: Callable[..., pd.DataFrame],
+) -> tuple[IngestResult, pd.DataFrame | None]:
+    """Validate, dedupe, parse and store one file; returns the result and the written frame."""
+    if problem:
+        return IngestResult(day, "invalid_content", 0, None, problem), None
+    raw = store.raw_file(source, day, filename, content)
+    if store.has_curated("daily_bars", raw.id):
+        if not raw.path.exists():
+            store.write_raw(source, day, filename, content)
+        return IngestResult(day, "already_present", 0, raw.id), None
+    try:
+        frame = parse(content, raw)
+    except ValueError as err:
+        return IngestResult(day, "failed", 0, None, f"{type(err).__name__}: {err}"), None
+    if frame.empty:
+        return IngestResult(
+            day, "no_rows", 0, None, f"no rows for requested symbols in {filename}"
+        ), None
+    store.write_raw(source, day, filename, content)
+    store.write_curated("daily_bars", frame)
+    return IngestResult(day, "ingested", len(frame), raw.id), frame
 
 
 def ingest_index_day(
@@ -61,17 +141,16 @@ def ingest_index_day(
     """Ingest the NIFTY and INDIAVIX closes for one trading day."""
     if not is_trading_day(day):
         return _skipped(day)
-    try:
-        content = fetch(day, client=client)
-    except IndexCloseUnavailable:
-        return _unavailable(day)
     _, filename = index_close_url(day)
-    raw = store.write_raw("nse_index", day, filename, content)
-    if store.has_curated("daily_bars", raw.id):
-        return IngestResult(day, "already_present", 0, raw.id)
-    frame = parse_index_close(content, raw)
-    store.write_curated("daily_bars", frame)
-    return IngestResult(day, "ingested", len(frame), raw.id)
+    _, content = _read_existing(store, INDEX_RAW_SOURCE, day, filename)
+    if not content:
+        try:
+            content = fetch(day, client=client)
+        except IndexCloseUnavailable as err:
+            return _not_obtained(day, err)
+    problem = validate_index_close(content)
+    result, _ = _curate(store, day, INDEX_RAW_SOURCE, filename, content, problem, parse_index_close)
+    return result
 
 
 def _fill_underlying_close(store: DataStore, frame: pd.DataFrame) -> pd.DataFrame:
@@ -97,19 +176,59 @@ def ingest_fo_day(
     fetch: Callable[..., BhavcopyDownload] = fetch_bhavcopy,
     client: httpx.Client | None = None,
 ) -> IngestResult:
-    """Ingest the F&O bhavcopy for one trading day."""
+    """Ingest the F&O bhavcopy for one trading day (stored UDiFF, then stored legacy, then GET)."""
     if not is_trading_day(day):
         return _skipped(day)
+    filename, content = _read_existing(
+        store, FO_RAW_SOURCE, day, bhavcopy_url(day)[1], legacy_bhavcopy_url(day)[1]
+    )
+    if not content:
+        try:
+            download = fetch(day, client=client)
+        except BhavcopyUnavailable as err:
+            return _not_obtained(day, err)
+        filename, content = download.filename, download.content
+
+    def parse(data: bytes, raw: Any) -> pd.DataFrame:
+        return _fill_underlying_close(store, parse_bhavcopy(data, raw))
+
+    problem = validate_bhavcopy(content, filename)
+    result, _ = _curate(store, day, FO_RAW_SOURCE, filename, content, problem, parse)
+    return result
+
+
+def _record(store: DataStore, step: str, result: IngestResult, log: Callable[[str], Any]) -> None:
+    """Append an ingest_log row for outcomes that need a later look; never raises."""
+    if result.status in _UNLOGGED:
+        return
+    row = pd.DataFrame(
+        [
+            {
+                "ts": result.day,
+                "symbol": _STEP_SYMBOL[step],
+                "source": _STEP_SOURCE[step],
+                "status": result.status,
+                "detail": result.detail,
+                "ingested_at": datetime.now(UTC),
+                "data_version": DATA_VERSION,
+                "raw_file_id": result.raw_file_id or "",
+            }
+        ],
+        columns=list(INGEST_LOG_COLUMNS),
+    )
+    part_id = f"{result.day:%Y%m%d}-{step}-{result.status}"
     try:
-        download = fetch(day, client=client)
-    except BhavcopyUnavailable:
-        return _unavailable(day)
-    raw = store.write_raw("nse_bhavcopy", day, download.filename, download.content)
-    if store.has_curated("daily_bars", raw.id):
-        return IngestResult(day, "already_present", 0, raw.id)
-    frame = _fill_underlying_close(store, parse_bhavcopy(download.content, raw))
-    store.write_curated("daily_bars", frame)
-    return IngestResult(day, "ingested", len(frame), raw.id)
+        store.write_curated("ingest_log", row, part_id=part_id)
+    except Exception as err:  # logging must not end the run
+        log(f"{result.day.isoformat()} {step:<5} could not write ingest_log: {err}")
+
+
+def _guarded(day: date, step: Callable[[], IngestResult]) -> IngestResult:
+    """Run one day's step; any exception becomes a ``failed`` result instead of ending the run."""
+    try:
+        return step()
+    except Exception as err:  # one bad day must not end a backfill
+        return IngestResult(day, "failed", 0, None, f"{type(err).__name__}: {err}")
 
 
 def ingest_range(
@@ -117,26 +236,45 @@ def ingest_range(
     start: date,
     end: date,
     *,
-    log: Callable[[str], Any] = print,
+    log: Callable[[str], Any] = _print,
     fetch_fo: Callable[..., BhavcopyDownload] = fetch_bhavcopy,
     fetch_index: Callable[..., bytes] = fetch_index_close,
 ) -> list[IngestResult]:
-    """Ingest every calendar day in ``[start, end]``: index first, then F&O."""
+    """Ingest every calendar day in ``[start, end]``: index first, then F&O.
+
+    A failure on one day is recorded and the run continues. The pause between requests is
+    only taken when a step actually used the network, so a rerun over stored days is fast.
+    """
     results: list[IngestResult] = []
+    fetches = 0
+
+    def counted(fetch: Callable[..., Any]) -> Callable[..., Any]:
+        def wrapper(day: date, **kwargs: Any) -> Any:
+            nonlocal fetches
+            fetches += 1
+            return fetch(day, **kwargs)
+
+        return wrapper
+
+    fo, index = counted(fetch_fo), counted(fetch_index)
     client: httpx.Client | None = None
     if fetch_fo is fetch_bhavcopy or fetch_index is fetch_index_close:
         client = httpx.Client(headers=NSE_HEADERS, timeout=_TIMEOUT_SECONDS, follow_redirects=True)
     try:
         for offset in range((end - start).days + 1):
             day = start + timedelta(days=offset)
-            steps = (
-                ("index", ingest_index_day(store, day, fetch=fetch_index, client=client)),
-                ("fo", ingest_fo_day(store, day, fetch=fetch_fo, client=client)),
+            steps: tuple[tuple[str, Callable[[], IngestResult]], ...] = (
+                ("index", partial(ingest_index_day, store, day, fetch=index, client=client)),
+                ("fo", partial(ingest_fo_day, store, day, fetch=fo, client=client)),
             )
-            for label, result in steps:
+            for label, step in steps:
+                before = fetches
+                result = _guarded(day, step)
                 results.append(result)
-                log(f"{day.isoformat()} {label:<5} {result.status} rows={result.rows}")
-                if result.status != "not_trading_day":
+                detail = f" {result.detail}" if result.detail else ""
+                log(f"{day.isoformat()} {label:<5} {result.status} rows={result.rows}{detail}")
+                _record(store, label, result, log)
+                if fetches != before:
                     _sleep(_NETWORK_PAUSE_SECONDS)
     finally:
         if client is not None:

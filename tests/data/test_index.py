@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from sigmacurve.data.nse_index import parse_index_close
+from sigmacurve.data.nse_index import parse_index_close, validate_index_close
 from sigmacurve.data.schema import DAILY_BARS_COLUMNS, DATA_VERSION
 from sigmacurve.data.store import RawFile
 
@@ -87,3 +87,11 @@ def test_leading_dot_numbers_parse(raw: RawFile) -> None:
 def test_missing_header_raises_value_error(raw: RawFile) -> None:
     with pytest.raises(ValueError):
         parse_index_close(b"Nifty 50,02-01-2025,1,2,3,4\n", raw)
+
+
+def test_validate_index_accepts_fixture(index_bytes: bytes) -> None:
+    assert validate_index_close(index_bytes) == ""
+
+
+def test_validate_index_rejects_html() -> None:
+    assert "Index Name,Index Date" in validate_index_close(b"<html>blocked</html>")

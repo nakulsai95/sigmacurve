@@ -1,4 +1,7 @@
-"""Command line: ``python -m sigmacurve.data ingest|instruments|quality``."""
+"""Command line: ``python -m sigmacurve.data ingest|instruments|quality``.
+
+``ingest`` exits 1 when any day ended ``failed`` or ``invalid_content``.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +11,7 @@ from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 
-from sigmacurve.data.ingest import ingest_range, rebuild_instruments
+from sigmacurve.data.ingest import ERROR_STATUSES, STATUSES, ingest_range, rebuild_instruments
 from sigmacurve.data.quality import coverage_summary, write_quality_report
 from sigmacurve.data.settings import Settings
 from sigmacurve.data.store import DataStore
@@ -35,13 +38,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "ingest":
         results = ingest_range(store, args.start, args.end)
         counts = Counter(r.status for r in results)
-        print("summary: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
-    elif args.command == "quality":
+        print("summary: " + ", ".join(f"{s}={counts[s]}" for s in STATUSES), flush=True)
+        return 1 if any(counts[s] for s in ERROR_STATUSES) else 0
+    if args.command == "quality":
         write_quality_report(store, args.start, args.end)
         for key, value in coverage_summary(store, args.start, args.end).items():
-            print(f"{key}: {value}")
+            print(f"{key}: {value}", flush=True)
     else:
-        print(f"instruments: {rebuild_instruments(store)} rows")
+        print(f"instruments: {rebuild_instruments(store)} rows", flush=True)
     return 0
 
 

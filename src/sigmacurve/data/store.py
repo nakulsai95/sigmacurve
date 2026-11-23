@@ -39,11 +39,21 @@ class DataStore:
     def __init__(self, root: Path) -> None:
         self.root = Path(root)
 
+    def raw_path(self, source: str, day: date, filename: str) -> Path:
+        """Where the raw file for this source, day and filename lives (whether or not it exists)."""
+        return self.root / "raw" / source / f"{day.year:04d}" / f"{day.month:02d}" / filename
+
+    def raw_file(self, source: str, day: date, filename: str, content: bytes) -> RawFile:
+        """Describe raw bytes (id = SHA-256) without writing them."""
+        digest = hashlib.sha256(content).hexdigest()
+        return RawFile(
+            id=digest, path=self.raw_path(source, day, filename), source=source, filename=filename
+        )
+
     def write_raw(self, source: str, day: date, filename: str, content: bytes) -> RawFile:
         """Store raw bytes. Same bytes again is a no-op; different bytes raise."""
-        digest = hashlib.sha256(content).hexdigest()
-        path = self.root / "raw" / source / f"{day.year:04d}" / f"{day.month:02d}" / filename
-        raw = RawFile(id=digest, path=path, source=source, filename=filename)
+        raw = self.raw_file(source, day, filename, content)
+        digest, path = raw.id, raw.path
         if path.exists():
             if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
                 raise RawFileConflict(f"{path} already exists with different content")
@@ -62,10 +72,20 @@ class DataStore:
         directory = self.root / "curated" / table
         return any(directory.glob(f"**/part-{raw_file_id[:12]}.parquet"))
 
-    def write_curated(self, table: str, frame: pd.DataFrame, partition_by: str = "ts") -> Path:
+    def write_curated(
+        self,
+        table: str,
+        frame: pd.DataFrame,
+        partition_by: str = "ts",
+        *,
+        part_id: str | None = None,
+    ) -> Path:
         """Write a frame as Parquet partitioned by year/month of ``partition_by``.
 
-        Returns the first file path.
+        Files are named ``part-<raw_file_id[:12]>.parquet`` unless ``part_id`` is given, in
+        which case every file is ``part-<part_id>.parquet``. Each file is written to a
+        ``.tmp`` sibling and renamed into place, so a crash never leaves a partial Parquet
+        file that readers would pick up. Returns the first file path.
         """
         missing = [c for c in (*REQUIRED_COLUMNS, partition_by) if c not in frame.columns]
         if missing:
@@ -74,12 +94,17 @@ class DataStore:
             raise ValueError("refusing to write an empty curated frame")
         ts = pd.to_datetime(frame[partition_by])
         subdirs = ts.dt.strftime("%Y/%m")
-        rids = frame["raw_file_id"].astype(str).str[:12]
+        if part_id is None:
+            names = frame["raw_file_id"].astype(str).str[:12]
+        else:
+            names = pd.Series(part_id, index=frame.index)
         written: list[Path] = []
-        for (subdir, rid), part in frame.groupby([subdirs, rids]):
-            path = self.root / "curated" / table / str(subdir) / f"part-{rid}.parquet"
+        for (subdir, name), part in frame.groupby([subdirs, names]):
+            path = self.root / "curated" / table / str(subdir) / f"part-{name}.parquet"
             path.parent.mkdir(parents=True, exist_ok=True)
-            part.to_parquet(path, index=False)
+            tmp = path.with_name(path.name + ".tmp")
+            part.to_parquet(tmp, index=False)
+            os.replace(tmp, path)
             written.append(path)
         return written[0]
 

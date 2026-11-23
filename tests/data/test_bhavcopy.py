@@ -13,6 +13,7 @@ from sigmacurve.data.nse_bhavcopy import (
     parse_legacy_csv,
     parse_udiff,
     unzip_single,
+    validate_bhavcopy,
 )
 from sigmacurve.data.schema import DAILY_BARS_COLUMNS, DATA_VERSION
 from sigmacurve.data.store import RawFile
@@ -189,3 +190,33 @@ def test_dispatch_by_filename(fixture_bytes: bytes, udiff_bytes: bytes, raw: Raw
     udiff_raw = dataclasses.replace(raw, filename="BhavCopy_NSE_FO_0_0_0_20260703_F_0000.csv.zip")
     assert parse_bhavcopy(fixture_bytes, legacy_raw)["source"].iloc[0] == "nse_bhavcopy_legacy"
     assert parse_bhavcopy(udiff_bytes, udiff_raw)["source"].iloc[0] == "nse_bhavcopy_udiff"
+
+
+LEGACY_NAME = "fo02JAN2025bhav.csv.zip"
+UDIFF_NAME = "BhavCopy_NSE_FO_0_0_0_20260703_F_0000.csv.zip"
+
+
+def test_validate_accepts_zipped_legacy_and_udiff(fixture_bytes: bytes, udiff_bytes: bytes) -> None:
+    assert validate_bhavcopy(_zip({"fo02JAN2025bhav.csv": fixture_bytes}), LEGACY_NAME) == ""
+    assert validate_bhavcopy(_zip({"x.csv": udiff_bytes}), UDIFF_NAME) == ""
+
+
+def test_validate_rejects_html_body() -> None:
+    problem = validate_bhavcopy(b"<html><body>Resource not found</body></html>" * 10, UDIFF_NAME)
+    assert "zip" in problem
+
+
+def test_validate_rejects_corrupt_zip() -> None:
+    assert "zip" in validate_bhavcopy(b"PK\x03\x04 not really a zip", LEGACY_NAME)
+
+
+def test_validate_rejects_multi_member_zip(fixture_bytes: bytes) -> None:
+    content = _zip({"a.csv": fixture_bytes, "b.csv": fixture_bytes})
+    assert "exactly one" in validate_bhavcopy(content, LEGACY_NAME)
+
+
+def test_validate_rejects_wrong_header_for_format(fixture_bytes: bytes, udiff_bytes: bytes) -> None:
+    assert "TradDt,BizDt,Sgmt" in validate_bhavcopy(_zip({"x.csv": fixture_bytes}), UDIFF_NAME)
+    assert "INSTRUMENT,SYMBOL,EXPIRY_DT" in validate_bhavcopy(
+        _zip({"x.csv": udiff_bytes}), LEGACY_NAME
+    )

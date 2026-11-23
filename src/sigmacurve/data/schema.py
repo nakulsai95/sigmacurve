@@ -54,6 +54,18 @@ DATA_QUALITY_COLUMNS: tuple[str, ...] = (
     "raw_file_id",
 )
 
+# One row per ingest step that did not end ingested / already_present / not_trading_day.
+INGEST_LOG_COLUMNS: tuple[str, ...] = (
+    "ts",
+    "symbol",
+    "source",
+    "status",
+    "detail",
+    "ingested_at",
+    "data_version",
+    "raw_file_id",
+)
+
 CURATED_TABLES: tuple[str, ...] = (
     "daily_bars",
     "intraday_bars",
@@ -62,4 +74,5 @@ CURATED_TABLES: tuple[str, ...] = (
     "feature_snapshots",
     "state_labels",
     "data_quality",
+    "ingest_log",
 )
