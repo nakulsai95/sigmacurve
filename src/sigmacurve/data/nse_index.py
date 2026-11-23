@@ -12,7 +12,8 @@ from sigmacurve.data.store import RawFile
 
 INDEX_SOURCE = "nse_index"
 # NSE index name in the file -> symbol used in daily_bars; the only place the mapping lives.
-INDEX_NAMES = {"Nifty 50": "NIFTY", "India VIX": "INDIAVIX"}
+# "CNX Nifty" is the name used before NSE renamed the index to "Nifty 50" in late 2015.
+INDEX_NAMES = {"Nifty 50": "NIFTY", "CNX Nifty": "NIFTY", "India VIX": "INDIAVIX"}
 _COLUMNS = {
     "name": "Index Name",
     "ts": "Index Date",
@@ -55,12 +56,20 @@ def parse_index_close(
 
     src = src.assign(_symbol=src[c["name"]].str.strip().map(INDEX_NAMES))
     src = src[src["_symbol"].isin(symbols)]
+    for symbol in symbols:
+        if not (src["_symbol"] == symbol).any():
+            raise ValueError(f"index {symbol} not found in file")
 
     close = _numbers(src[c["close"]])
+    ts = pd.to_datetime(src[c["ts"]].str.strip(), format="%d-%m-%Y")
+    for column, values in (("ts", ts), ("close", close)):
+        if values.isna().any():
+            bad = sorted(src.loc[values.isna(), "_symbol"])
+            raise ValueError(f"index file has no {column} for {', '.join(bad)}")
     nan = pd.Series(np.nan, index=src.index, dtype="float64")
     out = pd.DataFrame(
         {
-            "ts": pd.to_datetime(src[c["ts"]].str.strip(), format="%d-%m-%Y").dt.date,
+            "ts": ts.dt.date,
             "symbol": src["_symbol"],
             "instrument_type": "IDX",
             "expiry": pd.Series([None] * len(src), index=src.index, dtype="object"),

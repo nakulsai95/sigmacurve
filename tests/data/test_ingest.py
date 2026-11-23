@@ -431,3 +431,13 @@ def test_ingest_range_threads_index_close_into_fo(
         )
     assert [r.status for r in results] == ["ingested"] * 4
     assert (_fo_closes(store) == NIFTY_CLOSE).all()
+
+
+def test_index_parse_error_is_failed_with_message(store: DataStore) -> None:
+    no_vix = b"\n".join(
+        line for line in INDEX_FIXTURE.split(b"\n") if not line.startswith(b"India VIX")
+    )
+    r = ingest_index_day(store, date(2025, 1, 2), fetch=lambda d, **_: no_vix)
+    assert r.status == "failed"
+    assert r.detail == "ValueError: index INDIAVIX not found in file"
+    assert _files(store.root, "curated") == []

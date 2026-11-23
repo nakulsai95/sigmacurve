@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from sigmacurve.data.nse_bhavcopy import (
+    lot_size_from_udiff,
     parse_bhavcopy,
     parse_legacy_csv,
     parse_udiff,
@@ -220,3 +221,16 @@ def test_validate_rejects_wrong_header_for_format(fixture_bytes: bytes, udiff_by
     assert "INSTRUMENT,SYMBOL,EXPIRY_DT" in validate_bhavcopy(
         _zip({"x.csv": udiff_bytes}), LEGACY_NAME
     )
+
+
+def test_lot_size_from_udiff_maps_symbol_and_expiry(udiff_bytes: bytes) -> None:
+    lots = lot_size_from_udiff(_zip({"x.csv": udiff_bytes}))
+    assert lots[("NIFTY", dt.date(2026, 7, 28))] == 65
+    assert lots[("NIFTY", dt.date(2026, 12, 29))] == 65
+    assert lots[("BANKNIFTY", dt.date(2026, 9, 29))] == 30
+    assert lots[("ABCAPITAL", dt.date(2026, 8, 25))] == 3100
+
+
+def test_lot_size_from_udiff_requires_lot_column() -> None:
+    with pytest.raises(ValueError, match="NewBrdLotQty"):
+        lot_size_from_udiff(b"TradDt,TckrSymb,XpryDt\n2026-07-03,NIFTY,2026-07-28\n")

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import zipfile
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -9,7 +11,12 @@ import pandas as pd
 import pytest
 
 from sigmacurve.data.__main__ import build_parser
-from sigmacurve.data.quality import coverage_summary, missing_trading_days, write_quality_report
+from sigmacurve.data.quality import (
+    check_lot_sizes,
+    coverage_summary,
+    missing_trading_days,
+    write_quality_report,
+)
 from sigmacurve.data.schema import DAILY_BARS_COLUMNS, DATA_QUALITY_COLUMNS
 from sigmacurve.data.store import DataStore
 
@@ -81,3 +88,67 @@ def test_empty_range_yields_empty_report(tmp_store: DataStore) -> None:
 def test_quality_cli_parses() -> None:
     args = build_parser().parse_args(["quality", "--from", "2026-01-01", "--to", "2026-01-31"])
     assert args.command == "quality" and args.start == date(2026, 1, 1)
+
+
+UDIFF_FIXTURE = Path(__file__).parent / "fixtures" / "BhavCopy_NSE_FO_0_0_0_20260703_F_0000.csv"
+UDIFF_DAY = date(2026, 7, 3)
+
+
+def store_udiff_fixture(store: DataStore) -> str:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("BhavCopy_NSE_FO_0_0_0_20260703_F_0000.csv", UDIFF_FIXTURE.read_bytes())
+    name = "BhavCopy_NSE_FO_0_0_0_20260703_F_0000.csv.zip"
+    return store.write_raw("nse_bhavcopy", UDIFF_DAY, name, buf.getvalue()).id
+
+
+def nifty_lots(*entries: tuple[date, int]) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "symbol": "NIFTY",
+            "effective_from": [e[0] for e in entries],
+            "lot_size": [e[1] for e in entries],
+        }
+    )
+
+
+def test_lot_sizes_match_yaml_for_udiff_fixture(tmp_store: DataStore) -> None:
+    store_udiff_fixture(tmp_store)
+    found = check_lot_sizes(tmp_store, UDIFF_DAY, UDIFF_DAY)
+    assert found.empty
+    assert tuple(found.columns) == DATA_QUALITY_COLUMNS
+
+
+def test_lot_size_mismatch_is_reported(tmp_store: DataStore) -> None:
+    raw_id = store_udiff_fixture(tmp_store)
+    found = check_lot_sizes(
+        tmp_store, UDIFF_DAY, UDIFF_DAY, lot_sizes=nifty_lots((date(2015, 1, 1), 75))
+    )
+    assert len(found) == 1
+    row = found.iloc[0]
+    assert row["check"] == "lot_size_mismatch"
+    assert row["ts"] == UDIFF_DAY and row["symbol"] == "NIFTY"
+    assert row["source"] == "nse_bhavcopy_udiff"
+    assert row["raw_file_id"] == raw_id
+    assert "65" in row["detail"] and "75" in row["detail"]
+
+
+def test_lot_check_ignores_files_outside_range(tmp_store: DataStore) -> None:
+    store_udiff_fixture(tmp_store)
+    found = check_lot_sizes(
+        tmp_store, date(2026, 7, 4), date(2026, 7, 31), lot_sizes=nifty_lots((date(2015, 1, 1), 75))
+    )
+    assert found.empty
+
+
+def test_quality_report_includes_lot_size_check(
+    tmp_store: DataStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store_udiff_fixture(tmp_store)
+    monkeypatch.setattr(
+        "sigmacurve.data.quality.load_lot_sizes", lambda: nifty_lots((date(2015, 1, 1), 75))
+    )
+    rep = write_quality_report(tmp_store, UDIFF_DAY, UDIFF_DAY)
+    assert set(rep["check"]) == {"missing_day", "lot_size_mismatch"}
+    stored = tmp_store.query('select distinct "check" from data_quality')
+    assert set(stored["check"]) == {"missing_day", "lot_size_mismatch"}

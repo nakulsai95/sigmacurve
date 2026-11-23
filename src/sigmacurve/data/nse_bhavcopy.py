@@ -156,6 +156,20 @@ def parse_udiff(
     return _finish(out, UDIFF_SOURCE, raw)
 
 
+def lot_size_from_udiff(content: bytes) -> dict[tuple[str, date], int]:
+    """Lot size per (symbol, expiry) from a UDiFF file's ``NewBrdLotQty`` (raw CSV or zip)."""
+    src = _read_csv(content)
+    needed = ["TckrSymb", "XpryDt", "NewBrdLotQty"]
+    missing = [col for col in needed if col not in src.columns]
+    if missing:
+        raise ValueError(f"UDiFF file lacks columns: {', '.join(missing)}")
+    src = src.dropna(subset=needed)
+    symbols = src["TckrSymb"].astype(str).str.strip()
+    expiries = _dates(src["XpryDt"].astype(str), "%Y-%m-%d")
+    lots = src["NewBrdLotQty"].astype("int64")
+    return {(s, e): int(n) for s, e, n in zip(symbols, expiries, lots, strict=True)}
+
+
 def parse_bhavcopy(content: bytes, raw: RawFile) -> pd.DataFrame:
     """Parse a bhavcopy file, choosing the parser from the stored filename."""
     if is_udiff_filename(raw.filename):

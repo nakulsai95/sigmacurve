@@ -80,7 +80,7 @@ def test_leading_dot_numbers_parse(raw: RawFile) -> None:
         b"Closing Index Value,Points Change,Change(%),Volume\n"
         b"Nifty 50,02-01-2025,.5,.75,.25,.06,-.33,-.1,\n"
     )
-    row = parse_index_close(body, raw).iloc[0]
+    row = parse_index_close(body, raw, symbols=("NIFTY",)).iloc[0]
     assert row["close"] == 0.06 and row["open"] == 0.5 and np.isnan(row["volume"])
 
 
@@ -95,3 +95,33 @@ def test_validate_index_accepts_fixture(index_bytes: bytes) -> None:
 
 def test_validate_index_rejects_html() -> None:
     assert "Index Name,Index Date" in validate_index_close(b"<html>blocked</html>")
+
+
+HEADER = (
+    b"Index Name,Index Date,Open Index Value,High Index Value,Low Index Value,"
+    b"Closing Index Value,Points Change,Change(%),Volume\n"
+)
+
+
+def test_cnx_nifty_alias_maps_to_nifty(raw: RawFile) -> None:
+    body = HEADER + b"CNX Nifty,02-01-2015,8288.7,8410.6,8288.7,8395.45,111.45,1.35,101887024\n"
+    df = parse_index_close(body, raw, symbols=("NIFTY",))
+    assert list(df["symbol"]) == ["NIFTY"] and df["close"].iloc[0] == 8395.45
+
+
+def test_missing_requested_symbol_raises(raw: RawFile) -> None:
+    body = HEADER + b"Nifty 50,02-01-2025,1,2,0.5,1.5,0,0,10\n"
+    with pytest.raises(ValueError, match="index INDIAVIX not found in file"):
+        parse_index_close(body, raw)
+
+
+def test_nan_close_for_selected_row_raises(raw: RawFile) -> None:
+    body = HEADER + b"Nifty 50,02-01-2025,1,2,0.5,-,0,0,10\n"
+    with pytest.raises(ValueError, match="close"):
+        parse_index_close(body, raw, symbols=("NIFTY",))
+
+
+def test_blank_date_for_selected_row_raises(raw: RawFile) -> None:
+    body = HEADER + b"Nifty 50,,1,2,0.5,1.5,0,0,10\n"
+    with pytest.raises(ValueError, match="ts"):
+        parse_index_close(body, raw, symbols=("NIFTY",))
