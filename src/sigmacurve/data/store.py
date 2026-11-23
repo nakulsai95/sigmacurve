@@ -2,7 +2,7 @@
 
 Layout under the root:
     raw/<source>/<yyyy>/<mm>/<filename>                       content-addressed by SHA-256
-    curated/<table>/<yyyy>/<mm>/part-<raw_file_id[:12]>.parquet
+    curated/<table>/[<subdir>/]<yyyy>/<mm>/part-<raw_file_id[:12] or part_id>.parquet
 
 Every curated row must carry the provenance columns in ``schema.REQUIRED_COLUMNS`` so any
 number can be traced back to the exact raw bytes it came from.
@@ -20,7 +20,23 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
-from sigmacurve.data.schema import CURATED_TABLES, DAILY_BARS_COLUMNS, REQUIRED_COLUMNS
+from sigmacurve.data.schema import (
+    CURATED_TABLES,
+    DAILY_BARS_COLUMNS,
+    DATA_QUALITY_COLUMNS,
+    INGEST_LOG_COLUMNS,
+    INSTRUMENTS_COLUMNS,
+    REQUIRED_COLUMNS,
+)
+
+# Columns of the empty view a table gets before any file exists; tables without a fixed
+# schema yet get the minimal ts + provenance set.
+_EMPTY_VIEW_COLUMNS: dict[str, tuple[str, ...]] = {
+    "daily_bars": DAILY_BARS_COLUMNS,
+    "instruments": INSTRUMENTS_COLUMNS,
+    "data_quality": DATA_QUALITY_COLUMNS,
+    "ingest_log": INGEST_LOG_COLUMNS,
+}
 
 
 class RawFileConflict(Exception):  # noqa: N818 - name fixed by the interface
@@ -69,6 +85,7 @@ class DataStore:
 
     def has_curated(self, table: str, raw_file_id: str) -> bool:
         """True if curated rows derived from this raw file already exist in the table."""
+        _check_table(table)
         directory = self.root / "curated" / table
         return any(directory.glob(f"**/part-{raw_file_id[:12]}.parquet"))
 
@@ -89,6 +106,7 @@ class DataStore:
         ``.tmp`` sibling and renamed into place, so a crash never leaves a partial Parquet
         file that readers would pick up. Returns the first file path.
         """
+        _check_table(table)
         missing = [c for c in (*REQUIRED_COLUMNS, partition_by) if c not in frame.columns]
         if missing:
             raise ValueError(f"curated frame missing required columns: {', '.join(missing)}")
@@ -101,6 +119,9 @@ class DataStore:
         base = self.root / "curated" / table
         if subdir is not None:
             base = base / subdir
+        if frame[partition_by].isna().any():
+            n = int(frame[partition_by].isna().sum())
+            raise ValueError(f"{n} row(s) have a null partition key {partition_by!r}")
         ts = pd.to_datetime(frame[partition_by])
         months = ts.dt.strftime("%Y/%m")
         if part_id is None:
@@ -138,6 +159,7 @@ class DataStore:
         Reads ``curated/<table>/YYYY/MM/*.parquet`` and nothing else, so the cost does not
         grow with the size of the table.
         """
+        _check_table(table)
         directory = self.root / "curated" / table / f"{day.year:04d}" / f"{day.month:02d}"
         con = duckdb.connect(":memory:")
         try:
@@ -147,18 +169,28 @@ class DataStore:
             con.close()
 
 
+def _check_table(table: str) -> None:
+    if table not in CURATED_TABLES:
+        raise ValueError(f"unknown curated table {table!r}; known: {', '.join(CURATED_TABLES)}")
+
+
+def _sql_string(text: str) -> str:
+    """``text`` as a single-quoted SQL string literal."""
+    return "'" + text.replace("'", "''") + "'"
+
+
 def _create_view(con: duckdb.DuckDBPyConnection, table: str, directory: Path, pattern: str) -> None:
     """Create view ``table`` over the Parquet files matching ``pattern`` under ``directory``.
 
     With no matching files the view is empty but still has the table's columns.
     """
     if any(directory.glob(pattern)):
-        glob = (directory / pattern).as_posix()
+        glob = _sql_string((directory / pattern).as_posix())
         con.execute(
-            f"create view {table} as select * from read_parquet('{glob}', union_by_name=true)"
+            f"create view {table} as select * from read_parquet({glob}, union_by_name=true)"
         )
         return
-    columns = DAILY_BARS_COLUMNS if table == "daily_bars" else ("ts", *REQUIRED_COLUMNS)
+    columns = _EMPTY_VIEW_COLUMNS.get(table, ("ts", *REQUIRED_COLUMNS))
     empty = pd.DataFrame({c: pd.Series(dtype="object") for c in columns})
     con.register(f"_empty_{table}", empty)
     con.execute(f"create view {table} as select * from _empty_{table}")

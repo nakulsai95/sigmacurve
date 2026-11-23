@@ -234,3 +234,30 @@ def test_lot_size_from_udiff_maps_symbol_and_expiry(udiff_bytes: bytes) -> None:
 def test_lot_size_from_udiff_requires_lot_column() -> None:
     with pytest.raises(ValueError, match="NewBrdLotQty"):
         lot_size_from_udiff(b"TradDt,TckrSymb,XpryDt\n2026-07-03,NIFTY,2026-07-28\n")
+
+
+def test_parse_legacy_strips_padded_cells(fixture_bytes: bytes, raw: RawFile) -> None:
+    padded = fixture_bytes.replace(b"OPTIDX,NIFTY,", b"OPTIDX ,NIFTY  ,").replace(b",CE,", b",CE ,")
+    df = parse_legacy_csv(padded, raw)
+    assert len(df) == 6
+    assert set(df["instrument_type"]) == {"FUT", "CE", "PE"}
+
+
+def test_parse_legacy_missing_columns_raise(fixture_bytes: bytes, raw: RawFile) -> None:
+    broken = fixture_bytes.replace(b"SETTLE_PR", b"SETTLE").replace(b"OPEN_INT", b"OI")
+    with pytest.raises(ValueError, match="OPEN_INT, SETTLE_PR"):
+        parse_legacy_csv(broken, raw)
+
+
+def test_parse_udiff_strips_padded_cells(udiff_bytes: bytes, raw: RawFile) -> None:
+    padded = udiff_bytes.replace(b",IDO,", b", IDO ,").replace(b",NIFTY,", b",NIFTY ,")
+    padded = padded.replace(b",CE,", b",CE ,")
+    df = parse_udiff(padded, raw)
+    assert len(df) == 6
+    assert set(df["instrument_type"]) == {"FUT", "CE", "PE"}
+
+
+def test_parse_udiff_missing_columns_raise(udiff_bytes: bytes, raw: RawFile) -> None:
+    broken = udiff_bytes.replace(b"UndrlygPric", b"Underlying")
+    with pytest.raises(ValueError, match="UndrlygPric"):
+        parse_udiff(broken, raw)

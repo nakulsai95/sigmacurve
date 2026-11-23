@@ -9,7 +9,14 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from sigmacurve.data.schema import DATA_VERSION
+from sigmacurve.data.schema import (
+    DAILY_BARS_COLUMNS,
+    DATA_QUALITY_COLUMNS,
+    DATA_VERSION,
+    INGEST_LOG_COLUMNS,
+    INSTRUMENTS_COLUMNS,
+    REQUIRED_COLUMNS,
+)
 from sigmacurve.data.settings import Settings
 from sigmacurve.data.store import DataStore, RawFileConflict
 
@@ -73,6 +80,7 @@ def test_query_on_empty_table_returns_no_rows(tmp_path: Path) -> None:
 
 
 def test_settings_default_and_env_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("SIGMACURVE_DATA_ROOT", raising=False)
     assert Settings().data_root == Path("D:/sigmacurve-data")
     monkeypatch.setenv("SIGMACURVE_DATA_ROOT", str(tmp_path))
     assert Settings().data_root == tmp_path
@@ -142,3 +150,49 @@ def test_write_curated_subdir_nests_below_table(tmp_path: Path) -> None:
 def test_write_curated_rejects_nested_subdir(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="subdir"):
         DataStore(tmp_path).write_curated("daily_bars", minimal_daily_bars_frame(), subdir="a/b")
+
+
+def test_write_curated_rejects_null_partition_key(tmp_path: Path) -> None:
+    frame = pd.concat(
+        [minimal_daily_bars_frame(), minimal_daily_bars_frame().assign(ts=[None])],
+        ignore_index=True,
+    )
+    with pytest.raises(ValueError, match="null"):
+        DataStore(tmp_path).write_curated("daily_bars", frame)
+    assert not (tmp_path / "curated").exists()
+
+
+def test_write_curated_rejects_unknown_table(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="unknown curated table"):
+        DataStore(tmp_path).write_curated("daily_barz", minimal_daily_bars_frame())
+
+
+@pytest.mark.parametrize(
+    ("table", "columns"),
+    [
+        ("daily_bars", DAILY_BARS_COLUMNS),
+        ("instruments", INSTRUMENTS_COLUMNS),
+        ("data_quality", DATA_QUALITY_COLUMNS),
+        ("ingest_log", INGEST_LOG_COLUMNS),
+        ("option_chain", ("ts", *REQUIRED_COLUMNS)),
+    ],
+)
+def test_empty_table_view_has_full_columns(
+    tmp_path: Path, table: str, columns: tuple[str, ...]
+) -> None:
+    out = DataStore(tmp_path).query(f"select * from {table}")
+    assert out.empty and tuple(out.columns) == columns
+
+
+def test_root_with_single_quote_is_queryable(tmp_path: Path) -> None:
+    store = DataStore(tmp_path / "o'brien")
+    store.write_curated("daily_bars", minimal_daily_bars_frame())
+    assert int(store.query("select count(*) n from daily_bars")["n"][0]) == 1
+    month = store.query_partition("daily_bars", date(2025, 1, 2), "select * from daily_bars")
+    assert len(month) == 1
+
+
+def test_settings_rejects_relative_data_root(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SIGMACURVE_DATA_ROOT", "relative/data")
+    with pytest.raises(ValueError, match="absolute"):
+        Settings()

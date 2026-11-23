@@ -31,6 +31,10 @@ python -m sigmacurve.data instruments
 python -m sigmacurve.data quality --from 2024-01-01 --to 2024-01-31
 ```
 
+`ingest` is resumable: days whose raw file is already stored are read from disk,
+not downloaded again. It exits 1 when any day ended `failed` or `invalid_content`;
+every outcome other than ingested is also written to the `ingest_log` table.
+
 ## Status
 
 Phase 1, year 1: data quality, feature definitions, state labelling. Only

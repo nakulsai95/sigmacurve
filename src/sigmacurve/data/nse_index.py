@@ -7,7 +7,7 @@ import io
 import numpy as np
 import pandas as pd
 
-from sigmacurve.data.nse_bhavcopy import _finish
+from sigmacurve.data._curate import finish_curated
 from sigmacurve.data.store import RawFile
 
 INDEX_SOURCE = "nse_index"
@@ -85,4 +85,4 @@ def parse_index_close(
             "underlying_close": close,
         }
     )
-    return _finish(out, INDEX_SOURCE, raw)
+    return finish_curated(out, INDEX_SOURCE, raw)

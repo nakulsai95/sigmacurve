@@ -9,7 +9,10 @@ from datetime import date
 
 import httpx
 
-from sigmacurve.data.nse_bhavcopy import UDIFF_START
+# The legacy archive path is only tried (after a UDiFF 404) for days before this date. Legacy
+# files stop on 5 July 2024; the margin avoids a hard-coded cut-over (decision 0004) while
+# sparing a pointless second GET for recent days.
+UDIFF_START = date(2026, 7, 1)
 
 ARCHIVE_BASE = "https://nsearchives.nseindia.com/content"
 NSE_HEADERS = {

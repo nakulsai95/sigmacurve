@@ -1,0 +1,2 @@
+tests/data/fixtures/* -text
+*.yaml text eol=lf

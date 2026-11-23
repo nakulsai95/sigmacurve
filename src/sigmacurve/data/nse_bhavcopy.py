@@ -1,26 +1,46 @@
-"""Parsers for NSE F&O bhavcopy: legacy CSV (before July 2026) and UDiFF (from July 2026)."""
+"""Parsers for NSE F&O bhavcopy: legacy CSV and UDiFF.
+
+Legacy ``foDDMONYYYYbhav.csv`` files cover 2015 to 5 July 2024; UDiFF
+``BhavCopy_NSE_FO_...`` files exist from about January 2024, so the two overlap in 2024.
+The parser is chosen from the stored filename, never from the date (decision 0004).
+"""
 
 from __future__ import annotations
 
 import io
 import zipfile
-from datetime import UTC, date, datetime
+from datetime import date
 
 import numpy as np
 import pandas as pd
 
-from sigmacurve.data.schema import DAILY_BARS_COLUMNS, DATA_VERSION
+from sigmacurve.data._curate import finish_curated
 from sigmacurve.data.store import RawFile
 
 LEGACY_SOURCE = "nse_bhavcopy_legacy"
 UDIFF_SOURCE = "nse_bhavcopy_udiff"
-UDIFF_START = date(2026, 7, 1)
 _ZIP_MAGIC = b"PK"
 _UDIFF_PREFIX = "BhavCopy_NSE_FO"
 _LEGACY_HEADER = b"INSTRUMENT,SYMBOL,EXPIRY_DT"
 _UDIFF_HEADER = b"TradDt,BizDt,Sgmt"
 _INDEX_INSTRUMENTS = ("FUTIDX", "OPTIDX")
 _UDIFF_INDEX_INSTRUMENTS = ("IDF", "IDO")
+_LEGACY_COLUMNS = [
+    "INSTRUMENT",
+    "SYMBOL",
+    "EXPIRY_DT",
+    "STRIKE_PR",
+    "OPTION_TYP",
+    "OPEN",
+    "HIGH",
+    "LOW",
+    "CLOSE",
+    "SETTLE_PR",
+    "CONTRACTS",
+    "OPEN_INT",
+    "CHG_IN_OI",
+    "TIMESTAMP",
+]
 
 # UDiFF column name -> role used by parse_udiff; the only place the layout is encoded.
 _UDIFF_COLUMNS = {
@@ -85,12 +105,15 @@ def _read_csv(content: bytes) -> pd.DataFrame:
     return src.loc[:, [c for c in src.columns if not c.startswith("Unnamed")]]
 
 
-def _finish(out: pd.DataFrame, source: str, raw: RawFile) -> pd.DataFrame:
-    out["source"] = source
-    out["ingested_at"] = datetime.now(UTC)
-    out["data_version"] = DATA_VERSION
-    out["raw_file_id"] = raw.id
-    return out.loc[:, list(DAILY_BARS_COLUMNS)].reset_index(drop=True)
+def _require(src: pd.DataFrame, columns: list[str], what: str) -> None:
+    missing = sorted(col for col in columns if col not in src.columns)
+    if missing:
+        raise ValueError(f"{what} lacks columns: {', '.join(missing)}")
+
+
+def _text(series: pd.Series) -> pd.Series:
+    """String cells with surrounding whitespace removed."""
+    return series.astype(str).str.strip()
 
 
 def _dates(series: pd.Series, fmt: str = "%d-%b-%Y") -> pd.Series:
@@ -102,14 +125,17 @@ def parse_legacy_csv(
 ) -> pd.DataFrame:
     """Parse legacy bhavcopy bytes (raw CSV or zip) into the daily_bars schema."""
     src = _read_csv(content)
-    src = src[src["INSTRUMENT"].isin(_INDEX_INSTRUMENTS) & src["SYMBOL"].isin(symbols)]
+    _require(src, _LEGACY_COLUMNS, "legacy bhavcopy")
+    instrument, symbol = _text(src["INSTRUMENT"]), _text(src["SYMBOL"])
+    keep = instrument.isin(_INDEX_INSTRUMENTS) & symbol.isin(symbols)
+    src, instrument, symbol = src[keep], instrument[keep], symbol[keep]
 
-    is_fut = src["INSTRUMENT"] == "FUTIDX"
+    is_fut = instrument == "FUTIDX"
     out = pd.DataFrame(
         {
             "ts": _dates(src["TIMESTAMP"]),
-            "symbol": src["SYMBOL"].astype(str),
-            "instrument_type": np.where(is_fut, "FUT", src["OPTION_TYP"].astype(str)),
+            "symbol": symbol,
+            "instrument_type": np.where(is_fut, "FUT", _text(src["OPTION_TYP"])),
             "expiry": _dates(src["EXPIRY_DT"]),
             "strike": src["STRIKE_PR"].astype("float64").where(~is_fut, np.nan),
             "open": src["OPEN"].astype("float64"),
@@ -123,7 +149,7 @@ def parse_legacy_csv(
             "underlying_close": np.nan,
         }
     )
-    return _finish(out, LEGACY_SOURCE, raw)
+    return finish_curated(out, LEGACY_SOURCE, raw)
 
 
 def parse_udiff(
@@ -132,14 +158,17 @@ def parse_udiff(
     """Parse UDiFF bhavcopy bytes (raw CSV or zip) into the daily_bars schema."""
     c = _UDIFF_COLUMNS
     src = _read_csv(content)
-    src = src[src[c["instrument"]].isin(_UDIFF_INDEX_INSTRUMENTS) & src[c["symbol"]].isin(symbols)]
+    _require(src, list(c.values()), "UDiFF bhavcopy")
+    instrument, symbol = _text(src[c["instrument"]]), _text(src[c["symbol"]])
+    keep = instrument.isin(_UDIFF_INDEX_INSTRUMENTS) & symbol.isin(symbols)
+    src, instrument, symbol = src[keep], instrument[keep], symbol[keep]
 
-    is_fut = src[c["instrument"]] == "IDF"
+    is_fut = instrument == "IDF"
     out = pd.DataFrame(
         {
             "ts": _dates(src[c["ts"]], "%Y-%m-%d"),
-            "symbol": src[c["symbol"]].astype(str),
-            "instrument_type": np.where(is_fut, "FUT", src[c["option_type"]].astype(str)),
+            "symbol": symbol,
+            "instrument_type": np.where(is_fut, "FUT", _text(src[c["option_type"]])),
             "expiry": _dates(src[c["expiry"]], "%Y-%m-%d"),
             "strike": src[c["strike"]].astype("float64").where(~is_fut, np.nan),
             "open": src[c["open"]].astype("float64"),
@@ -153,18 +182,16 @@ def parse_udiff(
             "underlying_close": src[c["underlying_close"]].astype("float64"),
         }
     )
-    return _finish(out, UDIFF_SOURCE, raw)
+    return finish_curated(out, UDIFF_SOURCE, raw)
 
 
 def lot_size_from_udiff(content: bytes) -> dict[tuple[str, date], int]:
     """Lot size per (symbol, expiry) from a UDiFF file's ``NewBrdLotQty`` (raw CSV or zip)."""
     src = _read_csv(content)
     needed = ["TckrSymb", "XpryDt", "NewBrdLotQty"]
-    missing = [col for col in needed if col not in src.columns]
-    if missing:
-        raise ValueError(f"UDiFF file lacks columns: {', '.join(missing)}")
+    _require(src, needed, "UDiFF bhavcopy")
     src = src.dropna(subset=needed)
-    symbols = src["TckrSymb"].astype(str).str.strip()
+    symbols = _text(src["TckrSymb"])
     expiries = _dates(src["XpryDt"].astype(str), "%Y-%m-%d")
     lots = src["NewBrdLotQty"].astype("int64")
     return {(s, e): int(n) for s, e, n in zip(symbols, expiries, lots, strict=True)}
