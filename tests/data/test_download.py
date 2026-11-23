@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from datetime import date
 
@@ -11,12 +10,11 @@ import pytest
 
 from sigmacurve.data.nse_download import (
     BhavcopyUnavailable,
-    IndexHistoryUnavailable,
+    IndexCloseUnavailable,
     bhavcopy_url,
     fetch_bhavcopy,
-    fetch_index_history,
-    index_history_payload,
-    index_history_url,
+    fetch_index_close,
+    index_close_url,
     legacy_bhavcopy_url,
 )
 
@@ -137,37 +135,39 @@ def test_gives_up_after_three_attempts(sleeps: list[float]) -> None:
     assert len(calls) == 3 and sleeps == [2, 4]
 
 
-def test_index_history_payload_names() -> None:
-    body = index_history_payload("NIFTY", date(2025, 1, 2), date(2025, 1, 31))
-    assert json.loads(body["cinfo"].replace("'", '"')) == {
-        "name": "NIFTY 50",
-        "startDate": "02-Jan-2025",
-        "endDate": "31-Jan-2025",
-        "indexName": "NIFTY 50",
-    }
-    vix = index_history_payload("INDIAVIX", date(2025, 1, 2), date(2025, 1, 3))
-    assert "INDIA VIX" in vix["cinfo"]
-    assert index_history_url("NIFTY", date(2025, 1, 2), date(2025, 1, 3)).endswith(
-        "/Backpage.aspx/getHistoricaldatatabletoString"
-    )
+def test_index_close_url_shape() -> None:
+    url, name = index_close_url(date(2025, 1, 2))
+    assert name == "ind_close_all_02012025.csv"
+    assert url == "https://nsearchives.nseindia.com/content/indices/ind_close_all_02012025.csv"
 
 
-def test_fetch_index_history_posts_and_returns_body(sleeps: list[float]) -> None:
-    seen: list[httpx.Request] = []
+def test_fetch_index_close_returns_body(sleeps: list[float]) -> None:
+    body = b"x" * 300
+    client = _client(lambda r: httpx.Response(200, content=body))
+    assert fetch_index_close(date(2025, 1, 2), client=client) == body
+
+
+def test_index_close_404_raises_immediately(sleeps: list[float]) -> None:
+    calls: list[int] = []
 
     def handler(r: httpx.Request) -> httpx.Response:
-        seen.append(r)
-        return httpx.Response(200, content=b'{"d": "[]"}')
+        calls.append(1)
+        return httpx.Response(404)
 
-    out = fetch_index_history("NIFTY", date(2025, 1, 2), date(2025, 1, 3), client=_client(handler))
-    assert out == b'{"d": "[]"}'
-    assert seen[0].method == "POST"
-    assert "NIFTY 50" in json.loads(seen[0].content)["cinfo"]
+    with pytest.raises(IndexCloseUnavailable) as exc:
+        fetch_index_close(date(2025, 1, 4), client=_client(handler))
+    assert exc.value.status == 404 and exc.value.day == date(2025, 1, 4)
+    assert len(calls) == 1 and sleeps == []
 
 
-def test_index_history_failure_raises(sleeps: list[float]) -> None:
-    client = _client(lambda r: httpx.Response(500))
-    with pytest.raises(IndexHistoryUnavailable) as exc:
-        fetch_index_history("NIFTY", date(2025, 1, 2), date(2025, 1, 3), client=client)
-    assert exc.value.status == 500 and exc.value.symbol == "NIFTY"
-    assert sleeps == [2, 4]
+def test_index_close_retries_three_times(sleeps: list[float]) -> None:
+    calls: list[int] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(503)
+
+    with pytest.raises(IndexCloseUnavailable) as exc:
+        fetch_index_close(date(2025, 1, 2), client=_client(handler))
+    assert exc.value.status == 503
+    assert len(calls) == 3 and sleeps == [2, 4]

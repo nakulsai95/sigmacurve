@@ -1,80 +1,89 @@
 from __future__ import annotations
 
-import json
 from datetime import date
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from sigmacurve.data.nse_index import parse_index_history
+from sigmacurve.data.nse_index import parse_index_close
 from sigmacurve.data.schema import DAILY_BARS_COLUMNS, DATA_VERSION
 from sigmacurve.data.store import RawFile
 
-FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURE = Path(__file__).parent / "fixtures" / "ind_close_all_02012025.csv"
 
 
 @pytest.fixture
-def nifty_bytes() -> bytes:
-    return (FIXTURES / "nifty50_index_2025-01.json").read_bytes()
-
-
-@pytest.fixture
-def vix_bytes() -> bytes:
-    return (FIXTURES / "india_vix_2025-01.json").read_bytes()
+def index_bytes() -> bytes:
+    return FIXTURE.read_bytes()
 
 
 @pytest.fixture
 def raw() -> RawFile:
     return RawFile(
         id="b" * 64,
-        path=Path("raw/niftyindices/nifty50_index_2025-01.json"),
+        path=Path("raw/nse/ind_close_all_02012025.csv"),
         source="nse_index",
-        filename="nifty50_index_2025-01.json",
+        filename="ind_close_all_02012025.csv",
     )
 
 
-def test_index_rows_are_idx_type(nifty_bytes: bytes, raw: RawFile) -> None:
-    df = parse_index_history(nifty_bytes, raw, symbol="NIFTY")
-    assert (df["instrument_type"] == "IDX").all() and len(df) == 5
-    assert df["expiry"].isna().all() and df["strike"].isna().all()
-    assert df["volume"].isna().all() and df["open_interest"].isna().all()
-    assert df["change_in_oi"].isna().all()
+def test_default_symbols_give_two_idx_rows(index_bytes: bytes, raw: RawFile) -> None:
+    df = parse_index_close(index_bytes, raw)
+    assert sorted(df["symbol"]) == ["INDIAVIX", "NIFTY"]
+    assert (df["instrument_type"] == "IDX").all()
+    for col in ("expiry", "strike", "open_interest", "change_in_oi"):
+        assert df[col].isna().all()
 
 
-def test_index_close_value(nifty_bytes: bytes, raw: RawFile) -> None:
-    df = parse_index_history(nifty_bytes, raw, symbol="NIFTY")
-    row = df.loc[df["ts"] == date(2025, 1, 2)].iloc[0]
-    assert row["close"] == 23644.80
-    assert row["open"] == 23813.40 and row["high"] == 23935.00 and row["low"] == 23628.20
+def test_nifty_values_match_fixture(index_bytes: bytes, raw: RawFile) -> None:
+    df = parse_index_close(index_bytes, raw)
+    row = df[df["symbol"] == "NIFTY"].iloc[0]
+    assert row["ts"] == date(2025, 1, 2)
+    assert (row["open"], row["high"], row["low"], row["close"]) == (
+        23783.0,
+        24226.7,
+        23751.55,
+        24188.65,
+    )
+    assert row["volume"] == 283200811.0
 
 
-def test_index_columns_and_provenance(nifty_bytes: bytes, raw: RawFile) -> None:
-    df = parse_index_history(nifty_bytes, raw, symbol="NIFTY")
-    assert tuple(df.columns) == DAILY_BARS_COLUMNS
-    assert (df["source"] == "nse_index").all()
-    assert (df["data_version"] == DATA_VERSION).all()
-    assert (df["raw_file_id"] == raw.id).all()
-    assert (df["symbol"] == "NIFTY").all()
+def test_vix_missing_volume_is_nan(index_bytes: bytes, raw: RawFile) -> None:
+    df = parse_index_close(index_bytes, raw)
+    row = df[df["symbol"] == "INDIAVIX"].iloc[0]
+    assert row["close"] == 13.74 and np.isnan(row["volume"])
 
 
-def test_index_settle_and_underlying_equal_close(nifty_bytes: bytes, raw: RawFile) -> None:
-    df = parse_index_history(nifty_bytes, raw, symbol="NIFTY")
+def test_settle_and_underlying_equal_close(index_bytes: bytes, raw: RawFile) -> None:
+    df = parse_index_close(index_bytes, raw)
     assert (df["settle"] == df["close"]).all()
     assert (df["underlying_close"] == df["close"]).all()
 
 
-def test_vix_fixture_parses(vix_bytes: bytes, raw: RawFile) -> None:
-    df = parse_index_history(vix_bytes, raw, symbol="INDIAVIX")
-    assert len(df) == 5 and (df["symbol"] == "INDIAVIX").all()
-    assert df.loc[df["ts"] == date(2025, 1, 3), "close"].iloc[0] == 14.82
+def test_symbols_filter(index_bytes: bytes, raw: RawFile) -> None:
+    df = parse_index_close(index_bytes, raw, symbols=("NIFTY",))
+    assert len(df) == 1 and df["symbol"].iloc[0] == "NIFTY"
 
 
-def test_inner_payload_may_already_be_a_list(nifty_bytes: bytes, raw: RawFile) -> None:
-    inner = json.loads(json.loads(nifty_bytes)["d"])
-    body = json.dumps({"d": inner}).encode()
-    assert len(parse_index_history(body, raw, symbol="NIFTY")) == 5
+def test_columns_and_provenance(index_bytes: bytes, raw: RawFile) -> None:
+    df = parse_index_close(index_bytes, raw)
+    assert tuple(df.columns) == DAILY_BARS_COLUMNS
+    assert (df["source"] == "nse_index").all()
+    assert (df["data_version"] == DATA_VERSION).all()
+    assert (df["raw_file_id"] == raw.id).all()
 
 
-def test_malformed_body_raises_value_error(raw: RawFile) -> None:
+def test_leading_dot_numbers_parse(raw: RawFile) -> None:
+    body = (
+        b"Index Name,Index Date,Open Index Value,High Index Value,Low Index Value,"
+        b"Closing Index Value,Points Change,Change(%),Volume\n"
+        b"Nifty 50,02-01-2025,.5,.75,.25,.06,-.33,-.1,\n"
+    )
+    row = parse_index_close(body, raw).iloc[0]
+    assert row["close"] == 0.06 and row["open"] == 0.5 and np.isnan(row["volume"])
+
+
+def test_missing_header_raises_value_error(raw: RawFile) -> None:
     with pytest.raises(ValueError):
-        parse_index_history(b"not json", raw, symbol="NIFTY")
+        parse_index_close(b"Nifty 50,02-01-2025,1,2,3,4\n", raw)

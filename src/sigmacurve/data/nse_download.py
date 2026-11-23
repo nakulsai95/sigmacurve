@@ -1,4 +1,4 @@
-"""HTTP downloader for NSE F&O bhavcopy archives and niftyindices.com index history."""
+"""HTTP downloader for NSE F&O bhavcopy archives and the daily index close archive."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ import httpx
 from sigmacurve.data.nse_bhavcopy import UDIFF_START
 
 ARCHIVE_BASE = "https://nsearchives.nseindia.com/content"
-INDEX_HISTORY_URL = "https://www.niftyindices.com/Backpage.aspx/getHistoricaldatatabletoString"
 NSE_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -22,7 +21,6 @@ NSE_HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
     "Referer": "https://www.nseindia.com/",
 }
-INDEX_NAMES = {"NIFTY": "NIFTY 50", "INDIAVIX": "INDIA VIX"}
 _ATTEMPTS = 3
 _BACKOFF_SECONDS = (2, 4)
 _MIN_BODY_BYTES = 200
@@ -31,27 +29,27 @@ _TIMEOUT_SECONDS = 30
 _sleep = time.sleep
 
 
-class BhavcopyUnavailable(Exception):  # noqa: N818 - name fixed by the plan
-    """The bhavcopy for a day could not be obtained (holiday, not published, or server failure)."""
+class _DayUnavailable(Exception):  # noqa: N818 - base for the named exceptions below
+    """A per-day archive file could not be obtained (holiday, not published, or server failure)."""
 
-    def __init__(self, day: date, status: int) -> None:
-        super().__init__(f"bhavcopy for {day.isoformat()} unavailable (status {status})")
+    def __init__(self, what: str, day: date, status: int) -> None:
+        super().__init__(f"{what} for {day.isoformat()} unavailable (status {status})")
         self.day = day
         self.status = status
 
 
-class IndexHistoryUnavailable(Exception):  # noqa: N818 - name fixed by the plan
-    """Index history for a symbol and range could not be obtained."""
+class BhavcopyUnavailable(_DayUnavailable):  # noqa: N818 - name fixed by the plan
+    """The bhavcopy for a day could not be obtained."""
 
-    def __init__(self, symbol: str, start: date, end: date, status: int) -> None:
-        super().__init__(
-            f"index history {symbol} {start.isoformat()}..{end.isoformat()} "
-            f"unavailable (status {status})"
-        )
-        self.symbol = symbol
-        self.start = start
-        self.end = end
-        self.status = status
+    def __init__(self, day: date, status: int) -> None:
+        super().__init__("bhavcopy", day, status)
+
+
+class IndexCloseUnavailable(_DayUnavailable):  # noqa: N818 - name fixed by the ruling
+    """The index close file for a day could not be obtained."""
+
+    def __init__(self, day: date, status: int) -> None:
+        super().__init__("index close file", day, status)
 
 
 @dataclass(frozen=True)
@@ -74,19 +72,10 @@ def legacy_bhavcopy_url(day: date) -> tuple[str, str]:
     return f"{ARCHIVE_BASE}/historical/DERIVATIVES/{day.year}/{mon}/{name}", name
 
 
-def index_history_url(symbol: str, start: date, end: date) -> str:
-    """Return the (constant) niftyindices.com history endpoint; the range goes in the body."""
-    return INDEX_HISTORY_URL
-
-
-def index_history_payload(symbol: str, start: date, end: date) -> dict[str, str]:
-    """Return the JSON POST body requesting daily history for an index."""
-    name = INDEX_NAMES[symbol]
-    cinfo = (
-        f"{{'name':'{name}','startDate':'{start:%d-%b-%Y}',"
-        f"'endDate':'{end:%d-%b-%Y}','indexName':'{name}'}}"
-    )
-    return {"cinfo": cinfo}
+def index_close_url(day: date) -> tuple[str, str]:
+    """Return (url, filename) of the all-indices daily close CSV for a trading day."""
+    name = f"ind_close_all_{day:%d%m%Y}.csv"
+    return f"{ARCHIVE_BASE}/indices/{name}", name
 
 
 def _request_with_retries(
@@ -154,15 +143,12 @@ def fetch_bhavcopy(day: date, *, client: httpx.Client | None = None) -> Bhavcopy
             http.close()
 
 
-def fetch_index_history(
-    symbol: str, start: date, end: date, *, client: httpx.Client | None = None
-) -> bytes:
-    """Download raw index history JSON for a symbol and range; parsing happens elsewhere."""
-    url = index_history_url(symbol, start, end)
-    payload = index_history_payload(symbol, start, end)
+def fetch_index_close(day: date, *, client: httpx.Client | None = None) -> bytes:
+    """Download the all-indices daily close CSV for a day; parsing happens elsewhere."""
+    url, _ = index_close_url(day)
     return _request_with_retries(
-        lambda http: http.post(url, json=payload),
+        lambda http: http.get(url),
         client,
-        lambda status: IndexHistoryUnavailable(symbol, start, end, status),
-        1,
+        lambda status: IndexCloseUnavailable(day, status),
+        _MIN_BODY_BYTES,
     )

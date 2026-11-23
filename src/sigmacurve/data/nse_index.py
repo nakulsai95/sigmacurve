@@ -1,9 +1,8 @@
-"""Parser for niftyindices.com index history (NIFTY 50, INDIA VIX) into the daily_bars schema."""
+"""Parser for the NSE all-indices daily close CSV (NIFTY 50, INDIA VIX) into daily_bars."""
 
 from __future__ import annotations
 
-import json
-from typing import Any
+import io
 
 import numpy as np
 import pandas as pd
@@ -12,46 +11,56 @@ from sigmacurve.data.nse_bhavcopy import _finish
 from sigmacurve.data.store import RawFile
 
 INDEX_SOURCE = "nse_index"
-_DATE_FORMAT = "%d %b %Y"
-_PRICE_KEYS = {"open": "OPEN", "high": "HIGH", "low": "LOW", "close": "CLOSE"}
-_DATE_KEY = "HistoricalDate"
+# NSE index name in the file -> symbol used in daily_bars; the only place the mapping lives.
+INDEX_NAMES = {"Nifty 50": "NIFTY", "India VIX": "INDIAVIX"}
+_COLUMNS = {
+    "name": "Index Name",
+    "ts": "Index Date",
+    "open": "Open Index Value",
+    "high": "High Index Value",
+    "low": "Low Index Value",
+    "close": "Closing Index Value",
+    "volume": "Volume",
+}
 
 
-def _records(content: bytes) -> list[dict[str, Any]]:
-    """Decode the {"d": "<json string>"} envelope (inner list may already be decoded)."""
+def _numbers(series: pd.Series) -> pd.Series:
+    """Parse numeric cells ('.06', '-.33'); '-' and blanks become NaN."""
+    return pd.to_numeric(series, errors="coerce").astype("float64")
+
+
+def parse_index_close(
+    content: bytes, raw: RawFile, *, symbols: tuple[str, ...] = ("NIFTY", "INDIAVIX")
+) -> pd.DataFrame:
+    """Parse an ind_close_all CSV into the daily_bars schema for the requested symbols."""
+    c = _COLUMNS
     try:
-        outer = json.loads(content)
-        inner = outer["d"] if isinstance(outer, dict) else outer
-        records = json.loads(inner) if isinstance(inner, str) else inner
-    except (ValueError, KeyError) as err:
-        raise ValueError(f"index history body is not the expected JSON envelope: {err}") from err
-    if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
-        raise ValueError("index history payload is not a list of row objects")
-    return records
-
-
-def parse_index_history(content: bytes, raw: RawFile, *, symbol: str) -> pd.DataFrame:
-    """Parse a niftyindices.com history JSON body into the daily_bars schema."""
-    src = pd.DataFrame(_records(content))
-    missing = [k for k in (_DATE_KEY, *_PRICE_KEYS.values()) if k not in src.columns]
+        src = pd.read_csv(io.BytesIO(content), skipinitialspace=True, dtype=str)
+    except (pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError) as err:
+        raise ValueError(f"index close file is not readable CSV: {err}") from err
+    src.columns = pd.Index([str(col).strip() for col in src.columns])
+    missing = [col for col in c.values() if col not in src.columns]
     if missing:
-        raise ValueError(f"index history rows lack expected keys: {missing}")
+        raise ValueError(f"index close file lacks expected columns: {missing}")
 
-    close = pd.to_numeric(src[_PRICE_KEYS["close"]]).astype("float64")
+    src = src.assign(_symbol=src[c["name"]].str.strip().map(INDEX_NAMES))
+    src = src[src["_symbol"].isin(symbols)]
+
+    close = _numbers(src[c["close"]])
     nan = pd.Series(np.nan, index=src.index, dtype="float64")
     out = pd.DataFrame(
         {
-            "ts": pd.to_datetime(src[_DATE_KEY].str.strip(), format=_DATE_FORMAT).dt.date,
-            "symbol": symbol,
+            "ts": pd.to_datetime(src[c["ts"]].str.strip(), format="%d-%m-%Y").dt.date,
+            "symbol": src["_symbol"],
             "instrument_type": "IDX",
             "expiry": pd.Series([None] * len(src), index=src.index, dtype="object"),
             "strike": nan,
-            "open": pd.to_numeric(src[_PRICE_KEYS["open"]]).astype("float64"),
-            "high": pd.to_numeric(src[_PRICE_KEYS["high"]]).astype("float64"),
-            "low": pd.to_numeric(src[_PRICE_KEYS["low"]]).astype("float64"),
+            "open": _numbers(src[c["open"]]),
+            "high": _numbers(src[c["high"]]),
+            "low": _numbers(src[c["low"]]),
             "close": close,
             "settle": close,
-            "volume": nan,
+            "volume": _numbers(src[c["volume"]]),
             "open_interest": nan,
             "change_in_oi": nan,
             "underlying_close": close,
