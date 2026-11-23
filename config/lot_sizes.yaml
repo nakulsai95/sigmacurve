@@ -1,0 +1,18 @@
+# NIFTY derivatives lot-size history, one entry per NSE revision (effective_from is the first
+# trading day the new size applies to). Compiled from memory of NSE circulars; dates and some
+# sizes are approximate. TO BE VERIFIED against UDiFF NewBrdLotQty in the backfill (Task 10),
+# which carries the lot quantity for post-2024 files.
+lot_sizes:
+  NIFTY:
+    - effective_from: 2015-01-01   # baseline for the data window (NSE F&O lot-size circular, 2015)
+      lot_size: 25
+    - effective_from: 2015-10-30   # NSE circular, Oct 2015: lot raised to 75
+      lot_size: 75
+    - effective_from: 2021-07-29   # NSE circular, Jul 2021 (SEBI contract-size review): 75 -> 50
+      lot_size: 50
+    - effective_from: 2024-04-26   # NSE circular, Apr 2024: 50 -> 25
+      lot_size: 25
+    - effective_from: 2024-11-20   # NSE circular, Oct 2024 (SEBI min contract value): 25 -> 75
+      lot_size: 75
+    - effective_from: 2026-01-01   # NSE circular, Dec 2025 (periodic revision): 75 -> 65; least sure
+      lot_size: 65

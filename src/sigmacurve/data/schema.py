@@ -28,6 +28,20 @@ DAILY_BARS_COLUMNS: tuple[str, ...] = (
     "raw_file_id",
 )
 
+INSTRUMENTS_COLUMNS: tuple[str, ...] = (
+    "symbol",
+    "instrument_type",
+    "expiry",
+    "strike",
+    "lot_size",
+    "first_seen",
+    "last_seen",
+    "source",
+    "ingested_at",
+    "data_version",
+    "raw_file_id",
+)
+
 CURATED_TABLES: tuple[str, ...] = (
     "daily_bars",
     "intraday_bars",
