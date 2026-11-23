@@ -19,15 +19,34 @@ repository is a trading recommendation.
 | Architecture diagrams | [`docs/architecture.md`](docs/architecture.md) |
 | Decision records | [`docs/decisions/`](docs/decisions/) |
 | Experiment records | `research/experiments/`, template in [`docs/experiments/TEMPLATE.md`](docs/experiments/TEMPLATE.md) |
-| Code | `src/sigmacurve/` (modular monolith, see decision 0002) |
+| Code | `src/sigmacurve/` (modular monolith, see decisions 0002 and 0003) |
+| Data root (raw files, curated tables), never in the repo | `SIGMACURVE_DATA_ROOT`, default `D:/sigmacurve-data` |
+| NSE sources | [`docs/decisions/0004-nse-data-sources.md`](docs/decisions/0004-nse-data-sources.md) |
+
+Data commands (each takes `--root PATH` to override the data root):
+
+```powershell
+python -m sigmacurve.data ingest --from 2024-01-01 --to 2024-01-31
+python -m sigmacurve.data instruments
+python -m sigmacurve.data quality --from 2024-01-01 --to 2024-01-31
+```
+
+`ingest` is resumable: days whose raw file is already stored are read from disk,
+not downloaded again. It exits 1 when any day ended `failed` or `invalid_content`;
+every outcome other than ingested is also written to the `ingest_log` table.
 
 ## Status
 
 Phase 1, year 1: data quality, feature definitions, state labelling. Only
-`data`, `features` and `state` are active. The other packages are placeholders
+`data`, `features`, `state` and `api` (read-only research API, decision 0003)
+are active. The other packages are placeholders
 until the year-1 gate is passed.
 
-Implemented and tested so far (each maps to a row in the Notion Feature
+Data layer implemented: store with provenance (no overwrite of raw files),
+trading calendar, legacy and UDiFF bhavcopy parsers, index parser, contract
+master with lot-size history, idempotent ingest, and quality checks.
+
+Features implemented and tested so far (each maps to a row in the Notion Feature
 Definitions database):
 
 - `features.returns`: simple and log returns (section 5.1)
