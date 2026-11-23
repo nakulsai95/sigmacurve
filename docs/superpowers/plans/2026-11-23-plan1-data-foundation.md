@@ -85,23 +85,27 @@ def test_write_raw_same_bytes_is_idempotent(tmp_path):
     assert a.id == hashlib.sha256(b"abc").hexdigest()
     assert a.path == tmp_path / "raw" / "nse_bhavcopy" / "2025" / "01" / "fo02JAN2025bhav.csv.zip"
 
+
 def test_write_raw_different_bytes_raises(tmp_path):
     store = DataStore(tmp_path)
     store.write_raw("nse_bhavcopy", date(2025, 1, 2), "f.zip", b"abc")
     with pytest.raises(RawFileConflict):
         store.write_raw("nse_bhavcopy", date(2025, 1, 2), "f.zip", b"abd")
 
+
 def test_write_curated_requires_provenance_columns(tmp_path):
     store = DataStore(tmp_path)
     with pytest.raises(ValueError, match="raw_file_id"):
         store.write_curated("daily_bars", pd.DataFrame({"ts": [date(2025, 1, 2)]}))
 
+
 def test_query_reads_back_curated_rows(tmp_path):
     store = DataStore(tmp_path)
-    frame = minimal_daily_bars_frame()   # helper in test: one NIFTY FUT row, all required columns
+    frame = minimal_daily_bars_frame()  # helper in test: one NIFTY FUT row, all required columns
     store.write_curated("daily_bars", frame)
     out = store.query("select count(*) as n from daily_bars")
     assert int(out["n"][0]) == 1
+
 
 def test_query_on_empty_table_returns_no_rows(tmp_path):
     store = DataStore(tmp_path)
@@ -140,13 +144,16 @@ Expected: all pass
 
 ```python
 def test_weekend_is_not_trading_day():
-    assert not is_trading_day(date(2026, 1, 24))   # Saturday
+    assert not is_trading_day(date(2026, 1, 24))  # Saturday
+
 
 def test_republic_day_is_not_trading_day():
-    assert not is_trading_day(date(2026, 1, 26))   # Monday, NSE holiday
+    assert not is_trading_day(date(2026, 1, 26))  # Monday, NSE holiday
+
 
 def test_ordinary_monday_is_trading_day():
     assert is_trading_day(date(2026, 1, 19))
+
 
 def test_trading_days_excludes_weekends_and_holidays():
     days = trading_days(date(2026, 1, 23), date(2026, 1, 27))
@@ -221,8 +228,13 @@ def test_parse_legacy_column_set_is_exact(fixture_bytes, raw):
 
 ```python
 def test_dispatch_by_date(legacy_bytes, udiff_bytes, raw):
-    assert parse_bhavcopy(legacy_bytes, raw, date(2026, 6, 30))["source"].iloc[0] == "nse_bhavcopy_legacy"
-    assert parse_bhavcopy(udiff_bytes, raw, date(2026, 7, 1))["source"].iloc[0] == "nse_bhavcopy_udiff"
+    assert (
+        parse_bhavcopy(legacy_bytes, raw, date(2026, 6, 30))["source"].iloc[0]
+        == "nse_bhavcopy_legacy"
+    )
+    assert (
+        parse_bhavcopy(udiff_bytes, raw, date(2026, 7, 1))["source"].iloc[0] == "nse_bhavcopy_udiff"
+    )
 ```
 
 - [ ] **Step 2: Run, expect FAIL**
@@ -253,22 +265,29 @@ def test_legacy_url_shape():
     assert url.endswith("/DERIVATIVES/2025/JAN/fo02JAN2025bhav.csv.zip")
     assert name == "fo02JAN2025bhav.csv.zip"
 
+
 def test_udiff_url_shape():
     url, _ = bhavcopy_url(date(2026, 7, 3))
     assert url.endswith("/BhavCopy_NSE_FO_0_0_0_20260703_F_0000.csv.zip")
+
 
 def test_404_raises_unavailable():
     client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404)))
     with pytest.raises(BhavcopyUnavailable):
         fetch_bhavcopy(date(2025, 1, 26), client=client)
 
+
 def test_retries_then_succeeds(monkeypatch):
     calls = []
+
     def handler(r):
         calls.append(1)
         return httpx.Response(503) if len(calls) < 3 else httpx.Response(200, content=b"x" * 300)
+
     monkeypatch.setattr("sigmacurve.data.nse_download._sleep", lambda s: None)
-    out = fetch_bhavcopy(date(2025, 1, 2), client=httpx.Client(transport=httpx.MockTransport(handler)))
+    out = fetch_bhavcopy(
+        date(2025, 1, 2), client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
     assert out == b"x" * 300 and len(calls) == 3
 ```
 
@@ -323,14 +342,19 @@ def test_index_close_value(nifty_bytes, raw):
 
 ```python
 def test_lot_size_change_splits_contract_into_two_rows():
-    bars = bars_for_contract(ts=[date(2025, 10, 1), date(2025, 11, 3)])   # same CE 24000 contract
-    lots = pd.DataFrame({"symbol": ["NIFTY", "NIFTY"],
-                         "effective_from": [date(2015, 1, 1), date(2025, 11, 1)],
-                         "lot_size": [25, 75]})
+    bars = bars_for_contract(ts=[date(2025, 10, 1), date(2025, 11, 3)])  # same CE 24000 contract
+    lots = pd.DataFrame(
+        {
+            "symbol": ["NIFTY", "NIFTY"],
+            "effective_from": [date(2015, 1, 1), date(2025, 11, 1)],
+            "lot_size": [25, 75],
+        }
+    )
     out = build_instruments(bars, lots)
     assert len(out) == 2
     assert sorted(out["lot_size"]) == [25, 75]
     assert out.loc[out["lot_size"] == 25, "last_seen"].iloc[0] == date(2025, 10, 1)
+
 
 def test_index_rows_are_excluded():
     out = build_instruments(idx_only_bars(), default_lots())
@@ -367,16 +391,21 @@ def test_ingest_day_writes_raw_and_curated(tmp_store, legacy_fixture):
     assert r.status == "ingested" and r.rows == 6
     assert int(tmp_store.query("select count(*) n from daily_bars")["n"][0]) == 6
 
+
 def test_ingest_day_twice_does_not_duplicate(tmp_store, legacy_fixture):
     ingest_fo_day(tmp_store, date(2025, 1, 2), fetch=lambda d, **k: legacy_fixture)
     r = ingest_fo_day(tmp_store, date(2025, 1, 2), fetch=lambda d, **k: legacy_fixture)
     assert r.status == "already_present"
     assert int(tmp_store.query("select count(*) n from daily_bars")["n"][0]) == 6
 
+
 def test_unavailable_day_is_recorded_not_raised(tmp_store):
-    def boom(d, **k): raise BhavcopyUnavailable(d, 404)
+    def boom(d, **k):
+        raise BhavcopyUnavailable(d, 404)
+
     r = ingest_fo_day(tmp_store, date(2025, 1, 2), fetch=boom)
     assert r.status == "unavailable" and r.rows == 0
+
 
 def test_non_trading_day_is_skipped(tmp_store):
     assert ingest_fo_day(tmp_store, date(2026, 1, 26)).status == "not_trading_day"
@@ -409,7 +438,10 @@ def test_non_trading_day_is_skipped(tmp_store):
 def test_missing_days_respects_calendar(tmp_store):
     # bars present on 2026-01-23 and 2026-01-27 only; 24, 25 weekend; 26 holiday
     seed_fut_days(tmp_store, [date(2026, 1, 23), date(2026, 1, 27)])
-    assert missing_trading_days(tmp_store, "NIFTY", "FUT", date(2026, 1, 23), date(2026, 1, 28)) == [date(2026, 1, 28)]
+    assert missing_trading_days(
+        tmp_store, "NIFTY", "FUT", date(2026, 1, 23), date(2026, 1, 28)
+    ) == [date(2026, 1, 28)]
+
 
 def test_quality_report_rows(tmp_store):
     seed_fut_days(tmp_store, [date(2026, 1, 23)])
@@ -448,7 +480,7 @@ Then: amend decision 0002 with `docs/decisions/0003-api-active-in-year-1.md` (on
 |---|---|---|---|
 | 2. Live capture | `data.nse_chain` poller, `data.kite` (login command, candles, websocket), `data.chain_capture` combiner, `option_chain` and `intraday_bars` tables, `deploy/` for a Debian host with cron, "kite: missing" quality rows | Claude | Plan 1; Nakul creates the host and the Kite app |
 | 3. Features and labels | Trend, momentum, volatility, absorption, structure features; Black-Scholes IV with `calc_version`; `config/labels.yaml`; rule-based labeller; majority and persistence baselines; `feature_snapshots` and `state_labels` tables; `sigmacurve recompute` | Claude | Plan 1 (daily), Plan 2 (absorption, IV) |
-| 4. API contract | Pydantic models for every endpoint, stub FastAPI app on fixtures, `api/openapi.json` committed, decision 0003 | Claude writes the contract; Cursor implements routers against the real store | Plan 3 signatures |
-| 5. Console | `web/` React + TypeScript + Vite, generated client, screens Timeline, Explain, Option chain, Data quality | Cursor, one GitHub issue per screen with acceptance criteria and the fixture dataset | Plan 4 `openapi.json` |
+| 4. API contract | Pydantic models for every endpoint, stub FastAPI app on fixtures, `api/openapi.json` committed, decision 0003 | Claude (contract first, then routers against the real store) | Plan 3 signatures |
+| 5. Console | `web/` React + TypeScript + Vite, generated client, screens Timeline, Explain, Option chain, Data quality | Claude, one GitHub issue per screen with acceptance criteria and the fixture dataset | Plan 4 `openapi.json` |
 
-Cursor tasks begin at Plan 4. Each is a GitHub issue carrying the endpoint or screen, the schema it consumes, the acceptance criteria, and the test command; Cursor works on a branch and opens a PR that Claude reviews against the contract.
+Cursor is no longer available, so every plan is Claude's, including the API routers and the console. Plans 4 and 5 are still tracked as GitHub issues carrying the endpoint or screen, the schema it consumes, the acceptance criteria, and the test command.

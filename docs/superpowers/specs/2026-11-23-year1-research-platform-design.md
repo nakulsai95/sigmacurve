@@ -27,9 +27,9 @@ are not built here; their packages stay empty placeholders.
    prove it.
 4. A web console where the researcher and the expert can inspect features
    and labels over any date range.
-5. Work is split so Cursor can build well-specified parts (front end, API
-   routers) from a committed contract while Claude builds the parts that
-   carry research risk (data loaders, features, labelling).
+5. Claude builds everything, in an order that puts the parts that carry
+   research risk (data loaders, features, labelling) first and the API and
+   console after them, against a committed contract.
 
 ## Non-goals (year 1)
 
@@ -95,8 +95,8 @@ are not built here; their packages stay empty placeholders.
 
 | Source | What | Resolution | Cost | Module |
 |---|---|---|---|---|
-| NSE F&O bhavcopy (UDiFF DAT) | All NIFTY futures and options: OHLC, volume, OI, settle | Daily | Free | `data.nse_bhavcopy` |
-| NSE index archive | NIFTY 50 OHLC, India VIX | Daily | Free | `data.nse_index` |
+| NSE F&O bhavcopy | All NIFTY futures and options: OHLC, volume, OI, settle. UDiFF files (`BhavCopy_NSE_FO_0_0_0_YYYYMMDD_F_0000.csv.zip`, from about January 2024) from `nsearchives.nseindia.com`, tried first for every date; legacy `foDDMONYYYYbhav.csv.zip` (2015 to 5 July 2024) as fallback on 404. GET only (NSE answers HEAD with 503). See decision 0004. | Daily | Free | `data.nse_download`, `data.nse_bhavcopy` |
+| NSE index close | NIFTY 50 and India VIX rows from the per-day `content/indices/ind_close_all_DDMMYYYY.csv` | Daily | Free | `data.nse_index` |
 | NSE public option-chain feed | Full NIFTY chain: bid, ask, last, volume, OI, IV, change in OI per strike per expiry. No login. | Polled every 3 minutes, 09:15 to 15:30 IST | Free | `data.nse_chain` |
 | Zerodha Kite Connect | NIFTY index and futures candles, listed option contracts; websocket full mode for depth and OI on the captured strikes | 1 minute candles; websocket ticks | ~500 INR/month | `data.kite` |
 | Own capture job | Combines the two rows above into one `option_chain` snapshot per tick | Every 3 minutes | Own compute | `data.chain_capture` |
@@ -137,8 +137,8 @@ are not built here; their packages stay empty placeholders.
   adds depth and tick-level OI when a token is present.
 - Kite access token lives in `$SIGMACURVE_SECRETS/kite.json`, written by
   the `sigmacurve kite-login` command, which prints a login URL for Nakul
-  to open each trading morning and receives the callback. Claude and
-  Cursor never type or see credentials.
+  to open each trading morning and receives the callback.
+  Claude never types or sees credentials.
 - Writes one Parquet file per capture tick to `raw/chain_capture/...` and
   appends to the curated `option_chain` table at end of day.
 - Holiday calendar from NSE; missed ticks are logged as gaps, never filled.
@@ -195,14 +195,14 @@ anything from `state/`.
   snapshot used, the rule that fired, and the source file ids of the
   inputs. This is the traceability endpoint the console depends on.
 - OpenAPI schema is exported to `api/openapi.json` and committed. It is the
-  contract between the Claude-built backend and the Cursor-built front end.
+  contract between the backend and the front end.
 - Compute on request for small ranges; precomputed `feature_snapshots` for
   the full history, refreshed by a `sigmacurve recompute` command whenever
   a feature's `calc_version` changes.
 - Order of work on the contract: Claude writes the Pydantic response
   models, a stub FastAPI app that serves fixtures, and the exported
-  `openapi.json` first. Cursor then implements the routers against the
-  real store and the console against the schema. Decision 0002 is amended
+  `openapi.json` first, then implements the routers against the real store
+  and the console against the schema. Decision 0002 is amended
   (0003) to make `api` active in year 1 as a read-only research API; the
   recommendation service role stays year 2.
 
@@ -250,15 +250,12 @@ Text sketch of the Timeline screen:
 | Data loaders, store, capture job, contract master | Claude | Research risk: provenance, no overwrite, format changes |
 | Features, labels, baselines, no-look-ahead tests | Claude | Research risk: correctness decides every experiment |
 | IV computation | Claude | Numerical correctness, tested against known values |
-| FastAPI routers and OpenAPI export | Cursor, from the committed contract | Well-specified once the store and feature signatures exist |
-| React console, all four screens | Cursor | Visual, well-specified by the OpenAPI schema and this doc |
-| Data quality screen rules | Claude defines, Cursor renders | |
+| FastAPI routers and OpenAPI export | Claude, from the committed contract | Well-specified once the store and feature signatures exist |
+| React console, all four screens | Claude | Visual, well-specified by the OpenAPI schema and this doc |
+| Data quality screen rules | Claude | |
 | CI, repo hygiene | Either | |
 
-Each Cursor task is a GitHub issue with: the endpoint or screen, the
-schema it consumes, acceptance criteria, and the test command. Cursor works
-on a branch and opens a PR; Claude reviews against the contract. Neither
-tool touches the other's area without a task saying so.
+Cursor is no longer available, so every area above is Claude's. Work is still tracked as one GitHub issue per endpoint or screen, with the schema it consumes, acceptance criteria and the test command.
 
 ## Order of delivery
 
@@ -272,7 +269,7 @@ tool touches the other's area without a task saying so.
 6. Console screens 1 and 2 (Timeline, Explain). Then 3 and 4.
 7. First review session with Mohan on the console.
 
-Steps 1 to 4 are Claude. Steps 5 and 6 are Cursor once 1 to 4 expose
+Every step is Claude. Steps 5 and 6 follow once 1 to 4 expose
 stable signatures. Steps 5 and 6 can start on fixtures as soon as the
 OpenAPI contract is committed, before real data exists.
 
