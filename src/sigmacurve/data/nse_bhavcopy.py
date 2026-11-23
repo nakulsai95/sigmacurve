@@ -127,8 +127,8 @@ def parse_udiff(
     return _finish(out, UDIFF_SOURCE, raw)
 
 
-def parse_bhavcopy(content: bytes, raw: RawFile, day: date) -> pd.DataFrame:
-    """Parse a bhavcopy file with the parser matching the format in force on ``day``."""
-    if day < UDIFF_START:
-        return parse_legacy_csv(content, raw)
-    return parse_udiff(content, raw)
+def parse_bhavcopy(content: bytes, raw: RawFile) -> pd.DataFrame:
+    """Parse a bhavcopy file, choosing the parser from the stored filename."""
+    if raw.filename.startswith("BhavCopy_NSE_FO"):
+        return parse_udiff(content, raw)
+    return parse_legacy_csv(content, raw)

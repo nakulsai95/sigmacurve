@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date
 
 import httpx
@@ -53,14 +54,24 @@ class IndexHistoryUnavailable(Exception):  # noqa: N818 - name fixed by the plan
         self.status = status
 
 
+@dataclass(frozen=True)
+class BhavcopyDownload:
+    content: bytes
+    filename: str
+    url: str
+
+
 def bhavcopy_url(day: date) -> tuple[str, str]:
-    """Return (url, filename) of the F&O bhavcopy archive for a trading day."""
-    if day < UDIFF_START:
-        mon = day.strftime("%b").upper()
-        name = f"fo{day:%d}{mon}{day.year}bhav.csv.zip"
-        return f"{ARCHIVE_BASE}/historical/DERIVATIVES/{day.year}/{mon}/{name}", name
+    """Return (url, filename) of the UDiFF F&O bhavcopy archive for a trading day."""
     name = f"BhavCopy_NSE_FO_0_0_0_{day:%Y%m%d}_F_0000.csv.zip"
     return f"{ARCHIVE_BASE}/fo/{name}", name
+
+
+def legacy_bhavcopy_url(day: date) -> tuple[str, str]:
+    """Return (url, filename) of the legacy-format F&O bhavcopy archive for a trading day."""
+    mon = day.strftime("%b").upper()
+    name = f"fo{day:%d}{mon}{day.year}bhav.csv.zip"
+    return f"{ARCHIVE_BASE}/historical/DERIVATIVES/{day.year}/{mon}/{name}", name
 
 
 def index_history_url(symbol: str, start: date, end: date) -> str:
@@ -116,15 +127,31 @@ def _new_client() -> httpx.Client:
     return httpx.Client(headers=NSE_HEADERS, timeout=_TIMEOUT_SECONDS, follow_redirects=True)
 
 
-def fetch_bhavcopy(day: date, *, client: httpx.Client | None = None) -> bytes:
-    """Download the bhavcopy zip for a day, returning the raw bytes."""
-    url, _ = bhavcopy_url(day)
+def _get_bhavcopy(day: date, url: str, client: httpx.Client | None) -> bytes:
     return _request_with_retries(
         lambda http: http.get(url),
         client,
         lambda status: BhavcopyUnavailable(day, status),
         _MIN_BODY_BYTES,
     )
+
+
+def fetch_bhavcopy(day: date, *, client: httpx.Client | None = None) -> BhavcopyDownload:
+    """Download the bhavcopy zip for a day: UDiFF first, legacy path only for older days on 404."""
+    own = client is None
+    http = client if client is not None else _new_client()
+    try:
+        url, name = bhavcopy_url(day)
+        try:
+            return BhavcopyDownload(_get_bhavcopy(day, url, http), name, url)
+        except BhavcopyUnavailable as err:
+            if err.status != 404 or day >= UDIFF_START:
+                raise
+        url, name = legacy_bhavcopy_url(day)
+        return BhavcopyDownload(_get_bhavcopy(day, url, http), name, url)
+    finally:
+        if own:
+            http.close()
 
 
 def fetch_index_history(

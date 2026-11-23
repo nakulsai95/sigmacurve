@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import io
 import zipfile
@@ -183,12 +184,8 @@ def test_parse_udiff_no_matching_symbol_gives_empty_frame(udiff_bytes: bytes, ra
     assert tuple(df.columns) == DAILY_BARS_COLUMNS
 
 
-def test_dispatch_by_date(fixture_bytes: bytes, udiff_bytes: bytes, raw: RawFile) -> None:
-    assert (
-        parse_bhavcopy(fixture_bytes, raw, dt.date(2026, 6, 30))["source"].iloc[0]
-        == "nse_bhavcopy_legacy"
-    )
-    assert (
-        parse_bhavcopy(udiff_bytes, raw, dt.date(2026, 7, 1))["source"].iloc[0]
-        == "nse_bhavcopy_udiff"
-    )
+def test_dispatch_by_filename(fixture_bytes: bytes, udiff_bytes: bytes, raw: RawFile) -> None:
+    legacy_raw = dataclasses.replace(raw, filename="fo02JAN2025bhav.csv.zip")
+    udiff_raw = dataclasses.replace(raw, filename="BhavCopy_NSE_FO_0_0_0_20260703_F_0000.csv.zip")
+    assert parse_bhavcopy(fixture_bytes, legacy_raw)["source"].iloc[0] == "nse_bhavcopy_legacy"
+    assert parse_bhavcopy(udiff_bytes, udiff_raw)["source"].iloc[0] == "nse_bhavcopy_udiff"
