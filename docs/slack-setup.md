@@ -3,14 +3,18 @@
 Workspace: sigmacurve.slack.com
 Notion hub: https://app.notion.com/p/42160528cfa381f39202e1b9210d67a1
 
-## Channels to create
+Expert: Mohan Dusanapudi (Slack user U0CL139PZT7).
 
-| Channel | Purpose | Who |
-|---|---|---|
-| #sigmacurve-research | Main discussion with the expert. One thread per review request or open question. | You, expert |
-| #review-queue | Automated posts only: new Review Requests and new comments from Notion. Keeps the main channel clean. | Notion integration |
-| #decisions | One message per Decision Record, so the history is readable without opening Notion. | You |
-| #experiments | Later, when code exists: experiment results, model registry updates, CI output. | You |
+## Channels (created 2026-11-23)
+
+| Channel | ID | Purpose | Members |
+|---|---|---|---|
+| #sigmacurve-research | C0CL74S82AW | Main discussion with the expert. One thread per review request or open question. | Nakul, Mohan |
+| #review-queue | C0CL96VS2AD | Automated posts only: new Review Requests and new comments from Notion. Keeps the main channel clean. | Nakul, Mohan, Notion integration |
+| #decisions | C0CL13HNR8T | One message per Decision Record, so the history is readable without opening Notion. | Nakul, Mohan |
+| #experiments | C0CL74SV9T4 | Later, when code exists: experiment results, model registry updates, CI output. | Nakul |
+
+Welcome message posted in #sigmacurve-research, channel guides pinned-style as first message in each, DR-0001 posted in #decisions.
 
 Keep #general for logistics only.
 
@@ -49,6 +53,6 @@ Two reviews are waiting now:
 
 There is no deadline pressure on the first pass. I would rather have one sharp disagreement than ten polite agreements.
 
-## Re-pointing the Slack connector in Claude
+## Slack connector in Claude
 
-The Slack connector in this Claude session is signed into a different workspace. To let Claude post, read threads or create channels in sigmacurve.slack.com, open Claude settings, Connectors, Slack, disconnect, then reconnect and choose the sigmacurve workspace in Slack's authorisation screen.
+Reconnected to the sigmacurve workspace on 2026-11-23. If it ever points at another workspace again: Claude settings, Connectors, Slack, disconnect, reconnect and choose sigmacurve in Slack's authorisation screen, then start a new session.
