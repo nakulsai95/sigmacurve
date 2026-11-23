@@ -1,0 +1,671 @@
+# Foundational Research Hypothesis v1.0 (plain-text extract)
+
+Extracted from SigmaCurve_Market_Regime_Research_v1_5.docx on 2026-11-23. The commentable version with equations and tables is in Notion. Tables appear here as one cell per line.
+
+
+
+
+Market Intelligence & Quantitative Research
+FOUNDATIONAL RESEARCH HYPOTHESIS
+A rigorous, evidence-led framework for market-state estimation,trading decisions and recursive options hedging
+Project commitment
+A long-horizon quantitative research and engineering programme. The objective is not to produce a lucky strategy or a collection of attractive backtests. The objective is to develop a reliable, explainable and reproducible decision-support system whose assumptions, limitations and performance can be tested.
+Research document • Version 1.0 • 15 November 2026
+Prepared as a study document. This is a research hypothesis and architecture proposal, not a trading recommendation or a claim of proven predictive ability.
+
+How to use this document
+This document is intended to be studied slowly. It deliberately separates the hypothesis, mathematical concepts, system architecture and validation requirements. It is not a coding specification yet.
+Read Sections 1–3 first to understand the problem and the proposed system.
+Study Sections 4–7 for the market-state model and its mathematical foundations.
+Study Sections 8–10 to understand how market intelligence connects to options decisions and recursive hedging.
+Use Sections 11–13 as the reliability and research discipline checklist.
+Do not move to implementation until the concepts, assumptions and definitions are understood and agreed.
+Document map
+Section
+Subject
+1
+Executive summary and central hypothesis
+2
+Why market view is the central decision
+3
+System boundaries and design principles
+4
+Market intelligence dimensions
+5
+Mathematical foundations and equations
+6
+Market-state estimation and transition probabilities
+7
+Trend decay, absorption and market behaviour
+8
+From market state to options strategy
+9
+SigmaCurve recursive hedging architecture
+10
+Software and data architecture
+11
+Reliability, testing and research discipline
+12
+Three-year research roadmap
+13
+Glossary and study questions
+Appendix
+Core equations and initial research checklist
+Important distinction
+A model can be mathematically sophisticated and still be wrong. Reliability comes from sound definitions, high-quality data, honest testing, realistic execution assumptions, ongoing monitoring and a willingness to reject a model that fails.
+
+1. Executive summary and central hypothesis
+The central hypothesis of SigmaCurve is that trading and hedging decisions should be driven by a structured estimate of the market's current state and its possible transitions—not by a single indicator, a fixed strategy template or an emotional response to an open loss.
+The system will first estimate what NIFTY is doing, how strong that behaviour is, what may be driving it, how persistent it may be and how uncertain the estimate is. A separate decision layer will combine that market view with the trader's existing portfolio, objectives, capital and risk limits. Only then will the hedging engine generate and compare possible actions.
+Core hypothesis
+A reliable trading system should measure market behaviour, estimate market state and uncertainty, evaluate possible future paths, and select actions whose expected benefits justify their risks and costs. Hedging is one possible action—not the starting point of the reasoning.
+1.1 The system's intended outputs
+Current market state: bullish, bearish, range-bound or transitioning.
+Direction and strength across multiple timeframes.
+Momentum, persistence and evidence of exhaustion.
+Volatility regime, including expansion and contraction.
+Market structure and evidence of acceptance, rejection or absorption.
+Estimated probabilities of remaining in or transitioning between states.
+Confidence, uncertainty and reasons for the estimate.
+Trading and hedging alternatives, with their expected outcomes and limitations.
+1.2 What the system is not
+It is not a machine that predicts every NIFTY move.
+It is not an indicator-combination exercise designed to produce a high backtest score.
+It is not a guarantee of profit or capital protection.
+It is not a martingale or a mechanism for adding positions to recover losses.
+It is not an automatic execution system in its initial stages.
+2. Why market view is the central decision
+Consider a trader who buys a NIFTY call option. NIFTY falls and the call loses value. Selling an out-of-the-money call may reduce the net premium exposure, but it also caps some upside. Buying a put may protect against further downside, but costs additional premium. Selling a put may collect premium, but can add downside exposure. Reducing the original call quantity may be simpler and more robust.
+None of these actions is universally best. The appropriate action depends on the forward market outlook, implied volatility, time to expiry, liquidity, the existing portfolio and the trader's risk limits.
+Possible market view after the fall
+Potential response to evaluate
+Main trade-off
+Further downside likely
+Reduce/close call; consider put protection
+Limits further loss, but may miss a rebound
+Sideways / consolidation likely
+Consider call spread or carefully priced premium strategy
+Reduces cost, but may cap upside or add short-option risk
+Moderate recovery likely
+Retain call; consider selling a higher-strike call
+Reduces net cost but caps upside
+Strong recovery likely
+Retain/rebuild directional exposure, subject to risk budget
+Preserves upside but retains premium and timing risk
+Direction unclear
+Reduce size, hold cash or wait for evidence
+Avoids forcing a low-confidence trade
+Accounting principle
+A premium received from a new short option is not a recovery of the loss on the original option. It is a new trade with its own payoff, risk and obligations. The correct comparison is the forward portfolio outcome from this point onward.
+2.1 Separate the past from the decision now
+The original premium is relevant for total trade P&L and tax/accounting records, but it should not distort the forward decision. At each decision time, compare the alternatives available now: hold, close, reduce, hedge or restructure. Evaluate each using current market prices and realistic future scenarios.
+Forward value of action = expected future portfolio value − current portfolio value − incremental costs
+This prevents the system from recommending a hedge merely because the original position is losing money.
+3. System boundaries and design principles
+3.1 Three distinct systems
+System
+Primary question
+Responsibilities
+Market Intelligence Engine
+What is the market doing, and what may happen next?
+Trend, momentum, behaviour, volatility, structure, state and uncertainty
+Trading Decision Engine
+Given the market view and current portfolio, what action is best?
+Strategy selection, sizing, entry/exit, constraints and no-trade decision
+SigmaCurve Recursive Hedging Engine
+If protection or restructuring is useful, what combinations improve the whole portfolio?
+Candidate generation, nested hedge tree, scenario analysis, optimisation and recommendations
+These systems must remain logically separate. The market intelligence engine should estimate the market without being biased by the trader's current position. The decision engine then combines that estimate with the portfolio.
+3.2 Non-negotiable design principles
+Evidence before rules: each feature must have a definition, rationale and test.
+No single-indicator authority: indicators are measurements, not trading commands.
+Multi-timeframe context: longer horizons describe regime; shorter horizons help with timing.
+Probabilities, not certainty: the system must express uncertainty and allow no-trade decisions.
+Portfolio-level evaluation: every hedge is assessed against the complete portfolio.
+No double counting: a position is recorded once financially, even if it has several logical hedge relationships.
+Realistic execution: spreads, slippage, fees, liquidity, latency and rejected orders must be modelled.
+Reproducibility: every result must be traceable to data, assumptions, code and model version.
+4. Market intelligence dimensions
+The proposed Market Intelligence Engine measures several different aspects of market behaviour. Each dimension answers a different question. The same market can be bullish on a daily timeframe, bearish on a 15-minute timeframe and transitioning on a two-hour timeframe.
+Dimension
+Question
+Candidate measurements
+Caution
+Trend
+Which direction is price structure moving?
+EMA slopes/alignment, swing highs/lows, regression slope, ADX/DMI
+Lagging measures can remain positive after a turn
+Momentum
+Is directional movement accelerating or weakening?
+RSI and its change, MACD histogram, rate of change, price displacement
+Momentum divergence is not a reversal signal by itself
+Persistence
+Is the current state likely to continue?
+Trend duration, directional consistency, pullback depth, state history
+Past persistence does not guarantee future persistence
+Absorption / behaviour
+Is traded activity producing expected price movement?
+Volume versus price response, failed breaks, rejection, order-flow data where available
+Volume alone cannot prove institutional absorption
+Volatility
+How large and unstable are price movements?
+ATR, realised volatility, Bollinger width, India VIX, option IV and skew
+Implied volatility is a price, not a direct forecast
+Market structure
+Where is price accepted or rejected?
+Swing levels, prior highs/lows, VWAP, volume profile, opening range
+Levels are zones and can fail
+Uncertainty
+How reliable is the current assessment?
+Model disagreement, probability calibration, data quality, regime novelty
+Confidence must be empirically calibrated
+4.1 Trend identification
+Trend is not simply price being above or below a moving average. It can be represented using direction, slope, structure and persistence.
+EMA_t = α P_t + (1 − α) EMA_(t−1),   α = 2/(N+1)
+A positive EMA slope can support a bullish assessment. Alignment of shorter and longer EMAs may provide additional context. ADX can help estimate trend strength, while +DI and −DI provide directional context. Swing structure—higher highs and higher lows, or lower highs and lower lows—adds a price-action measurement.
+These measurements are correlated. The system must not count five variations of the same price trend as five independent pieces of evidence.
+4.2 Momentum and exhaustion
+Momentum describes the rate and persistence of price movement. RSI, MACD and rate-of-change measurements can help describe it. A decline in momentum during a rising market can be a warning that the advance is weakening; it does not prove that price must reverse.
+ROC_n(t) = (P_t / P_(t−n) − 1) × 100
+The engine should distinguish momentum level, momentum change and divergence. Each needs its own definition and validation.
+4.3 Absorption and price response
+A useful research question is whether unusually high trading activity produces unusually little price progress. For example, repeated selling pressure near a support zone without meaningful downside progress may be consistent with absorption. It may also reflect temporary liquidity, offsetting flows or measurement limitations.
+Price response ratio = |price change over window| / (normalised traded volume over window)
+This is only a starting feature, not a direct measurement of hidden institutional intent. A stronger study combines volume, price response, location, repeated tests, bid/ask aggressor data when available, and subsequent price behaviour.
+4.4 Volatility regime
+Volatility describes the scale of price variation. It is distinct from direction. A market can be bullish with rising volatility, bullish with falling volatility, or directionless with high volatility.
+Realised volatility ≈ √(annualisation factor × variance of returns)
+Bollinger Band Width = (Upper Band − Lower Band) / Middle Band
+The engine should compare realised volatility, implied volatility, volatility skew and term structure. It should also distinguish absolute changes in implied volatility from percentage changes.
+4.5 Market structure and liquidity
+Market structure includes swing points, previous session levels, VWAP, volume-at-price and opening range. The system should study whether price accepts a level (spends time and trades there) or rejects it (moves away after testing it).
+Support and resistance should be represented as zones with measurable width and age, not as exact magical prices. Their usefulness must be tested across different volatility regimes.
+5. Mathematical foundations
+This section introduces the mathematical language the system will use. The initial goal is not to choose the most complicated model. It is to define measurements correctly and build a reliable baseline.
+5.1 Price returns
+Simple return:  r_t = P_t / P_(t−1) − 1
+Log return:     x_t = ln(P_t / P_(t−1))
+Returns are generally more suitable than raw price differences for comparing movement across different price levels. Log returns are additive across time intervals, which is useful for some statistical models.
+5.2 Standardisation
+z_t = (x_t − μ) / σ
+A z-score expresses how far a measurement is from its reference mean in standard-deviation units. The mean and standard deviation must be estimated using only information available at the time. Rolling or regime-aware estimates may be more appropriate than one fixed historical average.
+5.3 Regression slope
+A rolling linear regression can estimate the direction and rate of a price or return series over a window. A normalised slope can help compare periods with different volatility. The slope is descriptive; it is not automatically predictive.
+P_t = a + b t + ε_t
+Here b is the estimated slope and ε is the residual. Residual size and stability matter: a steep slope with very noisy residuals may be less trustworthy than a moderate, consistent slope.
+5.4 Portfolio Greeks
+For options, the main local sensitivities are Delta, Gamma, Theta, Vega and Rho. Portfolio Greeks are the signed, quantity- and multiplier-adjusted sum of individual instrument Greeks.
+Portfolio Delta = Σ(q_i × multiplier_i × Delta_i)
+Portfolio Gamma = Σ(q_i × multiplier_i × Gamma_i)
+Portfolio Vega  = Σ(q_i × multiplier_i × Vega_i)
+Portfolio Theta = Σ(q_i × multiplier_i × Theta_i)
+Greeks are local approximations. Large moves, volatility-surface changes, expiry effects and jumps require full repricing. Units and conventions (per index point, per 1% volatility move, per day, per contract) must be explicitly standardised.
+5.5 Options valuation baseline
+A baseline European option model such as Black–Scholes can be used to validate the pricing pipeline, with suitable dividend assumptions for an index. It is a starting point, not a complete representation of the NIFTY options market. The production model must use observed bid/ask data, a volatility surface, appropriate expiry calendars and realistic market conventions.
+Call: C = S e^(−qT) N(d1) − K e^(−rT) N(d2)
+Put:  P = K e^(−rT) N(−d2) − S e^(−qT) N(−d1)
+d1 = [ln(S/K) + (r − q + σ²/2)T] / (σ√T)
+d2 = d1 − σ√T
+S is spot, K strike, T time to expiry in years, r risk-free rate, q dividend yield, σ volatility and N(.) the standard normal cumulative distribution function.
+5.6 Scenario P&L
+Portfolio P&L in scenario s = Portfolio value at scenario s − current portfolio value − incremental costs
+The scenario must specify spot, time, implied-volatility surface, skew, rates/dividend assumptions and execution costs. A joint scenario is more realistic than changing spot while freezing all other inputs.
+5.7 Expected value and tail risk
+Expected P&L = Σ_s p_s × P&L_s, where Σ_s p_s = 1
+Expected value is not sufficient by itself. A strategy can have positive expected P&L and still have unacceptable tail losses. Value at Risk (VaR) is a loss quantile; Conditional VaR (CVaR) estimates average loss in the tail beyond a chosen quantile, subject to a clearly stated convention.
+Illustrative objective: maximise E[P&L] − λ × CVaR_α(loss)
+The risk-aversion parameter λ, confidence level α, scenario probabilities and constraints must be chosen and tested—not tuned solely to maximise historical results.
+6. Market-state estimation and transition probabilities
+The engine should not reduce the market to one BUY/SELL label. It should estimate a state distribution and report the evidence and uncertainty.
+6.1 Initial state set
+State
+Working definition
+Bullish
+Evidence of positive directional structure and/or positive directional pressure
+Bearish
+Evidence of negative directional structure and/or negative directional pressure
+Range-bound
+No persistent directional dominance; price repeatedly rotates within a region
+Transitioning
+Evidence that the previous state is weakening or a new state may be forming
+These are operational labels. Before testing, the project must define exactly how each state is labelled from historical data. Labels should not be created using future price information and then accidentally supplied to the model as features.
+6.2 Feature vector
+X_t = [Trend_t, Momentum_t, Absorption_t, Volatility_t, Structure_t, Uncertainty_t]
+Each component should be a documented feature or a small, carefully defined feature group. Features should be normalised where appropriate, checked for missing data and timestamp alignment, and tested for redundancy.
+6.3 Probabilistic state estimate
+P(S_t = j | X_1, …, X_t)
+The output may be a probability distribution across bullish, bearish, range-bound and transitioning states. For example, a hypothetical model might estimate 0.60 bullish, 0.15 bearish, 0.20 range-bound and 0.05 transitioning. Those values are meaningful only if the model is calibrated: events assigned probability 0.60 should occur at approximately that frequency over a sufficiently large comparable sample.
+6.4 State transition probability
+P(S_(t+1)=j | S_t=i, X_t)
+This estimates the probability of moving from current state i to next state j, conditional on current observations. A Markov or Hidden Markov Model may be explored, but only after simple baselines have been established. Market states are not necessarily memoryless, stable or cleanly separated.
+6.5 Confidence is not the same as probability
+The model's estimated probability and the reliability of that estimate are different concepts. Confidence should reflect calibration, data quality, disagreement between models, sample size and whether the current environment resembles the training data. The system must be able to say 'low confidence' or 'outside validated conditions'.
+7. Trend decay, absorption and market behaviour
+7.1 Trend decay hypothesis
+A trend may weaken before a formal reversal is visible. Potential early warnings include lower price progress per unit of volume, weaker follow-through after breakouts, momentum deceleration, deeper pullbacks, failed retests and disagreement between timeframes.
+These are hypotheses to test. A trend-decay score must not be treated as a reversal probability until it has been labelled and validated against future outcomes.
+7.2 Absorption hypothesis
+A possible absorption pattern occurs when substantial aggressive activity meets passive liquidity and price makes limited progress. For example, heavy selling near a repeatedly tested support zone may fail to push price lower. The pattern may precede a bounce, but it may also be temporary and followed by a breakdown.
+A robust study should define: the level or zone, the observation window, the activity measure, the price response threshold, the subsequent evaluation horizon and the outcome label.
+7.3 Failed breakout and acceptance
+A breakout is not simply a price crossing a line. The system can measure whether price remains beyond the level, whether volume is sustained, whether a retest holds and whether the market returns inside the prior range. These features can help distinguish acceptance from rejection.
+7.4 Avoid narrative overfitting
+Research discipline
+Terms such as 'institutional trap', 'smart money', 'absorption' and 'liquidity grab' can be useful hypotheses, but they are not direct observations of intent. The system must define observable proxies and test whether those proxies have repeatable predictive or decision value.
+8. From market state to options strategy
+The market intelligence output is an input to strategy selection, not an instruction by itself. Strategy selection also requires implied volatility, expiry, skew, liquidity, transaction costs, portfolio Greeks, margin and the user's objective.
+Market assessment
+Strategies to evaluate
+Important risks
+Strong bullish
+Long call, bull call spread, bullish calendar/diagonal
+Premium paid, IV contraction, timing, capped upside in spreads
+Weak bullish
+Defined-risk call spread, smaller directional exposure
+False recovery, theta and limited payoff
+Strong bearish
+Long put, bear put spread, bearish structures
+IV already expensive, rebound and time decay
+Weak bearish
+Defined-risk put spread or reduced bullish exposure
+Whipsaw and false breakdown
+Range-bound
+Defined-risk range structures, carefully controlled premium strategies
+Breakout, gap risk, short gamma and margin
+Transitioning / uncertain
+Smaller size, optionality, reduce exposure or wait
+False transition signals and whipsaw
+The strategy selector must compare alternatives on a common basis: expected P&L, distribution of outcomes, CVaR, maximum loss, margin, liquidity, transaction cost and sensitivity to model assumptions.
+8.1 Long call after a market decline: decision framework
+For an existing long call, the system should first attribute the loss to spot movement, implied-volatility change, time decay and interaction effects. It should then compare the forward choices from the current mark:
+Hold the call.
+Close or partially reduce it.
+Sell a higher-strike call (creating a vertical spread if same expiry and quantity).
+Buy a put or put spread for downside protection.
+Use a different-expiry option to create a diagonal/calendar structure.
+Take no action until evidence improves.
+The system must not assume that a short call is a hedge in every context. It reduces some exposures but introduces short-call obligations, negative convexity in relevant regions and capped upside. Its effect depends on strike, expiry, quantity and current volatility surface.
+9. SigmaCurve recursive hedging architecture
+Once market intelligence and strategy selection are established, the recursive hedging engine can search for portfolios that improve the overall objective. The hedge tree explains why positions were proposed; portfolio accounting counts each position exactly once.
+9.1 Hedge tree
+A root node represents the original position or strategy. Child nodes represent candidate hedges. Further descendants represent hedges that respond to exposures created by earlier hedges. Each node records its parent, instrument, quantity, purpose, entry assumptions, exit conditions, evaluation and status.
+9.2 Candidate generation
+Candidate instruments may include calls, puts and futures across selected strikes and expiries. Candidate generation can use delta bands, moneyness, liquidity, bid-ask spread, expiry, IV/skew and current portfolio exposure. Candidates must be constrained by tradable contract specifications and available liquidity.
+9.3 Portfolio utility
+U(P) = E[Net P&L(P)] − λ × CVaR_α(Loss(P))
+Incremental benefit of hedge H:  ΔU = U(P + H) − U(P)
+A candidate should be recommended only if it improves the objective sufficiently and passes hard limits. The system should be allowed to recommend no hedge.
+9.4 Hedge interaction
+Interaction(A,B) = U(P+A+B) − U(P+A) − U(P+B) + U(P)
+This measures whether two hedges complement or interfere with each other under the chosen utility function. A positive value indicates beneficial interaction under that convention; a negative value indicates adverse interaction. The result depends on scenario assumptions and must be interpreted carefully.
+9.5 Search complexity
+If each node produces b candidates and the search reaches depth d, a naive search can grow approximately as b^d. The engine therefore needs configurable depth and branching limits, beam search, branch-and-bound, dominance pruning, deduplication and caching. Search limits are computational controls, not evidence that deeper hedges are always better.
+9.6 Adaptive simulation
+Static simulation establishes the result of placing all positions at the start. Adaptive simulation allows new recommendations as the market evolves. Adaptive tests must include decision timing, realistic quotes, execution delay, slippage, rejected orders and the possibility that a hedge cannot be entered at the desired price.
+10. Software and data architecture
+Module
+Responsibility
+Possible initial technology
+Market data ingestion
+Spot, futures, option chain, quotes, volume, OI, IV and reference data
+Python adapters; broker/exchange data sources
+Contract master
+Expiry, strike, instrument type, lot/multiplier, trading calendar
+Versioned database tables
+Feature pipeline
+Returns, indicators, structure, volume and volatility features
+Python, NumPy, Pandas/Polars
+Market state model
+State probabilities, persistence and transitions
+Scikit-learn / statsmodels / custom models
+Pricing and Greeks
+Option valuation, surface interpolation, Greeks and P&L
+Custom validated baseline; QuantLib where appropriate
+Portfolio service
+Positions, cash flows, quantities, ownership and limits
+Python domain module; PostgreSQL
+Scenario engine
+Joint spot, volatility, skew, time and liquidity scenarios
+NumPy; Numba after profiling
+Hedge search
+Candidate generation, recursive search and pruning
+Python; SciPy/CVXPY as appropriate
+Recommendation service
+Rank candidates and explain trade-offs
+FastAPI
+User interface
+Portfolio builder, tree, scenario lab and dashboard
+React
+Observability
+Data freshness, model outputs, risk and service health
+Prometheus/Mimir/Grafana
+Start as a modular monolith: one deployable application with clean internal module boundaries. Split into services only when scaling, reliability or team ownership makes that worthwhile. Early microservices add operational complexity before the mathematical model is stable.
+10.1 Data model principles
+Instrument master: exchange symbol, instrument type, strike, expiry, lot size/multiplier and contract status.
+Position: unique position ID, portfolio ID, signed quantity, entry price/time, fees and lifecycle status.
+Hedge relationship: parent node, child position, hedge reason and relationship status.
+Market snapshot: timestamp, source, bid, ask, last, volume, open interest and implied volatility.
+Feature snapshot: feature values, lookback windows, source data version and calculation version.
+Model output: state probabilities, transition estimates, calibration version and confidence diagnostics.
+Simulation: portfolio snapshot, scenario set, assumptions, model version and execution-cost model.
+Recommendation: proposed action, rationale, expected benefit, risk changes, constraints and approval decision.
+10.2 Reproducibility
+Every simulation must be replayable. Store the exact portfolio snapshot, market-data snapshot, feature values, model and code version, configuration, scenario seed where relevant, pricing assumptions and transaction-cost assumptions. A result that cannot be reproduced is not suitable evidence.
+11. Reliability, testing and research discipline
+Reliability is a research outcome
+No indicator, model, algorithm or backtest can guarantee a highly reliable trading system. The project should aim for measurable reliability within explicitly defined market conditions, and should detect when those conditions are no longer present.
+11.1 Data quality
+Use timestamped, source-identified data and preserve raw observations.
+Handle missing quotes, stale prices, bad ticks, corporate/index adjustments and market holidays.
+Align spot, futures and option observations without look-ahead.
+Distinguish last traded price from executable bid/ask prices.
+Preserve contract-master versions and expiry conventions.
+11.2 Backtesting safeguards
+No look-ahead bias: features at time t may use only information available by t.
+No data leakage: scaling, feature selection and parameter fitting occur inside training windows.
+Chronological train/validation/test splits and walk-forward testing.
+Out-of-sample periods must remain untouched until model selection is complete.
+Include brokerage, exchange charges, taxes, bid-ask spread, slippage and realistic fills.
+Test across different volatility and trend regimes, not only one favourable period.
+Use baselines: buy-and-hold exposure, simple trend rules, no-hedge and fixed-risk alternatives.
+Report uncertainty ranges and sample sizes, not only a headline return.
+11.3 Model evaluation
+Model component
+Useful evaluation measures
+State classification
+Precision/recall by state, confusion matrix, balanced accuracy
+Probability estimates
+Brier score, log loss, reliability/calibration plots
+Trend persistence
+Forecast calibration by horizon, conditional transition accuracy
+Trading decisions
+Net expectancy, drawdown, tail loss, turnover, capacity and risk-adjusted return
+Hedging
+Incremental utility, CVaR change, hedge cost, residual risk and opportunity cost
+Execution
+Fill rate, slippage distribution, rejected orders and realised versus theoretical P&L
+11.4 Robustness and overfitting
+A parameter that works only at one exact value is a warning. Test nearby parameters, different periods, different volatility regimes and reasonable changes in costs. Prefer broad regions of stable performance over a narrow historical optimum. Account for multiple testing: trying hundreds of indicators and parameters increases the chance of finding a lucky result.
+11.5 Live monitoring and fail-safe behaviour
+Stop issuing new recommendations when data is stale or inconsistent.
+Flag when current market conditions are outside validated training/test regimes.
+Monitor probability calibration and feature drift.
+Record every recommendation and the user's accept/reject decision.
+Compare predicted and realised P&L, hedge impact and slippage.
+Provide a manual override and a clear no-trade state.
+12. Three-year research roadmap
+The following is a proposed sequence, not a promise that each stage will be completed on a fixed date. Progress should depend on evidence and quality gates, not the calendar.
+Period
+Research focus
+Expected deliverable
+Gate to proceed
+Year 1 — Foundations
+Market data quality; indicator definitions; trend, momentum, volatility and structure measurements; baseline state labels; statistical testing
+Reproducible Market Intelligence Engine prototype and research dataset
+Features are causal, stable, documented and add value beyond simple baselines
+Year 2 — Decision and hedging
+Options pricing and Greeks; portfolio accounting; strategy comparison; scenario simulation; recursive hedge search; CVaR and execution costs
+SigmaCurve simulation engine with explainable hedge recommendations
+Out-of-sample and stress testing show robust incremental benefit after realistic costs
+Year 3 — Validation and controlled deployment
+Walk-forward validation; paper trading; live-data monitoring; model drift; risk controls; operational resilience
+Validated decision-support system with controlled paper/live observation
+Predefined performance, risk, operational and governance criteria are met
+12.1 Suggested work cadence
+Maintain a research notebook for every hypothesis, including what would disprove it.
+Create a small, version-controlled experiment for each feature or model change.
+Review failed experiments as carefully as successful ones.
+Keep research, backtesting and paper-trading results separate.
+Do not promote a model because of one profitable week or one attractive chart.
+At each milestone, write a short decision record: proceed, revise, or abandon.
+13. Glossary and study questions
+Term
+Meaning
+ADX
+Average Directional Index; a measure commonly used to describe trend strength, not direction by itself.
+ATR
+Average True Range; a measure of price range/volatility.
+CVaR
+Conditional Value at Risk; average loss in a selected tail of the loss distribution.
+Delta
+Approximate option-price sensitivity to a change in underlying price.
+Gamma
+Rate of change of Delta with respect to the underlying price.
+Implied volatility
+Volatility parameter implied by an option's market price under a pricing model.
+Momentum
+Rate and persistence of price movement.
+Regime / state
+A recurring or operationally defined market condition, such as trend or range.
+Slippage
+Difference between the assumed/decision price and actual execution price.
+Vega
+Option-price sensitivity to a change in implied volatility.
+Walk-forward test
+Chronological process of fitting on past data and evaluating on subsequent unseen data.
+Look-ahead bias
+Using information in a test that would not have been available at the decision time.
+Study questions
+Why is market direction not enough by itself to select an options strategy?
+What is the difference between trend direction, trend strength and trend persistence?
+Why can RSI divergence occur without a reversal?
+What observable evidence could support an absorption hypothesis? What else could explain it?
+Why must spot, implied volatility, skew and time be modelled jointly in option scenarios?
+What is the difference between an estimated state probability and model confidence?
+Why is a premium received from selling an option not the same as recovering an earlier loss?
+How can two hedges interact so that their combined benefit differs from the sum of their individual benefits?
+What are look-ahead bias and data leakage? How could they enter a NIFTY backtest?
+What evidence would convince us to reject a promising indicator or model?
+Appendix A — Core equations at a glance
+Concept
+Equation / expression
+Purpose
+Simple return
+r_t = P_t/P_(t−1) − 1
+Measure percentage price change
+Log return
+x_t = ln(P_t/P_(t−1))
+Additive return representation
+Z-score
+z_t = (x_t − μ)/σ
+Standardise a feature
+EMA
+EMA_t = αP_t + (1−α)EMA_(t−1)
+Smoothed trend measurement
+Regression
+P_t = a + bt + ε_t
+Estimate local slope
+State probability
+P(S_t=j | X_1,…,X_t)
+Estimate current state
+Transition probability
+P(S_(t+1)=j | S_t=i,X_t)
+Estimate possible state changes
+Portfolio Delta
+Σ q_i M_i Δ_i
+Aggregate directional sensitivity
+Scenario P&L
+V_s − V_0 − costs
+Evaluate forward portfolio result
+Expected P&L
+Σ p_s P&L_s
+Probability-weighted outcome
+Utility
+E[Net P&L] − λ CVaR_α(loss)
+Balance expected return and tail risk
+Hedge benefit
+U(P+H) − U(P)
+Measure incremental value of a hedge
+Hedge interaction
+U(P+A+B)−U(P+A)−U(P+B)+U(P)
+Measure interaction between hedges
+Notation must be standardised in the implementation. For example, q_i is signed quantity, M_i is contract multiplier, Δ_i is instrument Delta, V_s is scenario portfolio value and V_0 is current portfolio value.
+Appendix B — Initial research checklist
+Define the NIFTY data universe and source(s).
+Define timeframes, session boundaries and timestamp conventions.
+Create a versioned instrument and contract master.
+Write precise definitions for every candidate feature.
+Decide how historical market states will be labelled without future leakage.
+Establish simple baseline models before advanced models.
+Define evaluation horizons (for example, next 15 minutes, 2 hours, next session, several sessions).
+Choose metrics appropriate to each prediction task.
+Create a reproducible experiment and model registry.
+Set explicit criteria for accepting, revising or rejecting each hypothesis.
+Closing principle
+The standard we are setting
+We will not ask whether a model looks intelligent. We will ask what it measures, why that measurement should matter, how it was tested, where it fails, whether it survives realistic costs and whether it improves decisions on unseen data. If the evidence is weak, we revise or reject it. That discipline—not complexity—is what gives this three-year project its best chance of becoming reliable.
+
+Learning Log – Market Regime & Trend Identification
+Phase 1 | Week 1 | Sessions 1–2  •  Updated 15 November 2026
+Purpose: preserve the concepts, definitions, examples, limitations and open questions from our study sessions. These are research hypotheses and candidate measurements, not approved trading rules.
+1. Session 1 – What is a market trend?
+A price increase or decrease alone does not establish a bullish or bearish trend. A move from 24,000 to 24,500 describes the observed price change, but does not by itself explain its cause, quality, persistence or sustainability.
+Fresh buying / new long positioning may contribute to an upward move.
+Short covering / closure of existing short positions may contribute to an upward move.
+A move may occur on relatively low participation.
+Several mechanisms may operate together.
+Short covering can sometimes initiate or contribute to a sustained rally. It must not automatically be classified as temporary or weak.
+2. Candidate evidence dimensions
+Dimension
+What it may show
+Limitation
+Price structure
+Higher/lower highs and lows, breakouts and ranges
+Depends on observation window; can be noisy.
+Volume
+Trading activity accompanying price movement
+Activity is not necessarily directional conviction.
+Open interest
+Changes in outstanding contracts
+Price–OI patterns suggest possibilities, not proof of who initiated the move.
+Momentum
+Magnitude and rate of recent price changes
+A short impulse does not prove persistence.
+Volatility
+Magnitude and variability of price movement
+Does not identify direction by itself.
+Persistence
+Consistency of directional progress
+Past persistence does not guarantee continuation.
+3. Price and open-interest interpretation
+Conventional futures-market interpretations are starting hypotheses, not definitive labels:
+Price
+Open interest
+Possible interpretation
+Rising
+Rising
+Fresh positions may be building; long buildup is one possibility.
+Rising
+Falling
+Short covering is one possibility.
+Falling
+Rising
+Short buildup is one possibility.
+Falling
+Falling
+Long unwinding is one possibility.
+Every futures contract has both a long and a short side. Open interest counts outstanding contracts, not buyers and sellers separately. Additional evidence is needed before assigning a confident explanation.
+4. Volume, RSI and ADX – interpretation limits
+High volume indicates greater activity, not necessarily bullish or bearish conviction. Study the price response to activity, including progress, rejection and possible absorption.
+RSI measures recent upward versus downward price-change magnitude. An RSI near 68 indicates strong recent upward momentum by a conventional reading; it does not mean a reversal is imminent.
+ADX measures trend strength, not direction. ADX below 20 is often read as weak trend strength, but ADX is lagging and may not yet reflect a newly developing trend.
+5. Session 2 – Direction versus persistence
+Two price paths can have the same starting price, ending price and net gain, yet very different paths. Net displacement alone does not describe how orderly or efficient the journey was.
+5.1 Net displacement
+D = |Pₙ − P₀|
+The absolute difference between ending and starting prices; it ignores the path taken.
+5.2 Total absolute movement
+T = Σ |Pₜ − Pₜ₋₁|
+The sum of absolute changes between consecutive observations, counting advances and reversals.
+5.3 Efficiency Ratio (ER)
+ER = |Pₙ − P₀| / Σ |Pₜ − Pₜ₋₁|
+A candidate measure of directional efficiency: net displacement relative to total absolute movement. When the denominator is non-zero, ER ranges from 0 to 1.
+Illustrative path
+Net displacement
+Total movement
+ER
+A: 24,000 → 24,100 → 24,200 → 24,300 → 24,400 → 24,500
+500
+500
+1.000
+B: 24,000 → 24,500 → 24,100 → 24,450 → 24,250 → 24,500
+500
+1,700
+0.294
+Scenario A achieved the same net gain with much less offsetting movement, so it had higher directional efficiency. ER does not reveal the cause of a move, buying pressure, future continuation probability or statistical significance.
+6. Direction, velocity, persistence and duration
+Concept
+Meaning
+Candidate measurement
+Direction
+Sign of net movement
+Sign(Pₙ − P₀)
+Velocity
+Average rate of net price displacement
+(Pₙ − P₀) / elapsed time
+Directional efficiency
+Net progress relative to total movement
+Efficiency Ratio
+Persistence
+Consistency of directional behaviour
+To be defined and tested
+Duration
+How long a condition lasts
+Bars/sessions in a defined state
+Example: two markets both gain 400 points with ER = 0.80. Market A does so in 5 sessions; Market B in 20 sessions. Average net displacement is 80 points/session for A and 20 for B. A therefore has greater average directional velocity; B's movement lasted longer. Neither fact alone proves stronger future momentum or a higher probability of continuation.
+7. Research cautions
+Do not infer a trend from net price change alone.
+Do not treat price–OI patterns as proof of a specific participant action.
+Do not equate high volume with directional conviction.
+Do not equate RSI near an extreme with an imminent reversal.
+Do not treat low ADX as proof that no new trend is developing.
+Do not count correlated indicators as independent evidence. RSI, MACD and moving-average measures are all price-derived and may overlap.
+Do not collapse direction, velocity, efficiency, persistence, duration, strength and confidence into one score before defining and testing them.
+8. Current working framework
+Keep at least three outputs separate:
+Direction: bullish, bearish or neutral.
+Trend strength: weak, moderate or strong, using a definition still to be researched.
+Confidence / uncertainty: reliability of the assessment, considering calibration, data quality and evidence.
+9. Open question for the next session
+If NIFTY rises 200 points in two sessions, moves sideways for eight sessions, then rises another 200 points in two sessions, is this one continuous bullish trend, two bullish impulses with consolidation, a bullish trend with an interruption, or insufficient information? This remains unresolved.
+10. Progress and next steps
+Completed: introductory distinction between price movement and trend; candidate evidence dimensions; price–OI interpretation caveats; basic limitations of volume, RSI and ADX; net displacement, total movement and Efficiency Ratio; distinction between direction, velocity, persistence and duration.
+Next: define trend continuity and interruption, then study how observation windows and timeframes affect trend measurements. All definitions remain provisional until tested on historical NIFTY data with leakage controls and out-of-sample validation.
+
+Learning Log – Week 1, Session 3: Trend Continuity vs. Interruption
+Research topic: distinguishing a trend pause, consolidation and a genuine trend transition.
+1. Illustrative market sequence
+NIFTY advances from 24,000 to 24,200, consolidates around 24,200 for several sessions, and then advances to 24,400. The working interpretation is a bullish directional structure with an intervening consolidation. This does not prove that the bullish trend remained continuously active at every lower timeframe.
+2. Trend classification depends on observation scale
+Daily timeframe: the broader structure may remain bullish.
+2-hour timeframe: the same period may be classified as sideways or consolidating.
+15-minute timeframe: multiple short-term bullish and bearish movements may occur inside the consolidation.
+A market need not have one universal trend label at every timeframe. The observation scale and state-definition rules must be explicit.
+3. Limitation of a single-window Efficiency Ratio
+ER = |Pₙ − P₀| / Σ|Pₜ − Pₜ₋₁|. A single calculation over a window containing an advance, consolidation and renewed advance may show overall directional efficiency, but cannot by itself determine whether the trend continued uninterrupted, paused, or ended and restarted. Rolling windows and change-detection methods are candidate approaches, not yet selected.
+4. Candidate trend-state transitions
+Bullish trend
+Bullish trend weakening
+Consolidation / range
+Bullish resumption
+Bearish transition
+This is an illustrative state-transition hypothesis, not a final model. State definitions and transition criteria require formal specification and historical validation.
+5. Exercise and evaluation
+Scenario: NIFTY is in an established daily uptrend, then consolidates for eight sessions. Volume gradually decreases; ADX declines; price remains above the previous significant swing low; RSI fluctuates between 45 and 55; finally, price breaks above the consolidation range.
+Selected interpretation: B – the original trend weakened, entered consolidation and subsequently resumed.
+Decreasing volume suggests reduced activity during consolidation, but does not independently prove its cause.
+Declining ADX indicates weakening measured trend strength; ADX does not identify direction.
+Holding above the previous significant swing low is consistent with the broader bullish structure remaining intact.
+RSI between 45 and 55 is consistent with relatively neutral momentum during consolidation.
+A subsequent upside range break supports the hypothesis of bullish resumption.
+Why not A: calling the entire sequence a continuously active bullish trend would ignore the material change in strength and momentum during consolidation. Why not C: the observations do not establish that the original trend ended and a completely independent trend began.
+Qualification: B is the strongest working interpretation among the choices, not certainty. Volume and ADX declines alone do not prove consolidation. Classification depends on combined evidence, the specified timeframe and explicit state definitions.
+6. Research principles added
+Trend weakening is not equivalent to trend reversal.
+Consolidation can interrupt directional progress without necessarily invalidating the higher-timeframe structure.
+A breakout provides subsequent evidence; it must not be treated as information already known during the earlier consolidation.
+Avoid hindsight bias: classify the consolidation using only information available up to that point.
+A final model must define weakening, consolidation, resumption and reversal using testable rules.
+7. Next research question
+How can we distinguish a healthy consolidation within a continuing trend from a distribution or reversal process? Candidate evidence includes swing structure, volatility behaviour, volume response, failed breakouts, momentum and timeframe agreement. No single observation should be treated as conclusive.
+
