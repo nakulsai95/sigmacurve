@@ -1,5 +1,6 @@
 # NSE equity/F&O trading holidays that fall on weekdays (weekends are non-trading anyway).
-# Muhurat sessions are not trading days here. Source per year: NSE circular
+# Muhurat sessions (token one-hour sessions on a holiday) are deliberately NOT trading days.
+# Full weekend sessions are listed under special_sessions at the end of this file. Source per year: NSE circular
 # 'Trading holidays <year>' at https://www.nseindia.com/resources/exchange-communication-holidays
 # (compiled from memory of the published lists; Task 10 cross-checks against real backfill).
 holidays:
@@ -205,3 +206,13 @@ holidays:
     - 2026-11-10
     - 2026-11-24
     - 2026-12-25
+# Full trading sessions held on a weekend; calendar.is_trading_day treats these as trading days.
+# Short special sessions (Muhurat, and the 2024-03-02 / 2024-05-18 DR-site switchover sessions)
+# are deliberately excluded. Compiled from memory; the backfill confirms each date (a bhavcopy
+# must exist for it).
+special_sessions:
+  - 2015-02-28   # Saturday, Union Budget 2015-16
+  - 2020-02-01   # Saturday, Union Budget 2020-21
+  - 2024-01-20   # Saturday, full session (22 Jan 2024 declared a holiday)
+  - 2025-02-01   # Saturday, Union Budget 2025-26
+  - 2026-02-01   # Sunday, Union Budget 2026-27; least sure, verify in the backfill

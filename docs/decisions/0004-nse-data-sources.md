@@ -34,10 +34,20 @@ bhavcopy.
 **Rejected:** the niftyindices.com historical endpoint. It redirects to its home
 page rather than returning data, so it cannot be used unattended.
 
+**Trading calendar:** a trading day is a weekday not listed under `holidays` in
+`config/nse_holidays.yaml`, or a weekend day listed under `special_sessions`
+there (full weekend sessions such as the Saturday Union Budget sessions).
+Muhurat sessions are excluded on purpose: they are a token session on a holiday,
+not a full trading day, so they are never fetched and never reported missing.
+
 **Verification:** the holiday list (`config/nse_holidays.yaml`) and lot sizes
 (`config/lot_sizes.yaml`) were written from memory and are checked against the
 real backfill. An "unavailable" result on a day that is not in the holiday list
-means a gap in the YAML. UDiFF `NewBrdLotQty` checks lot sizes from 2024 on.
+means a gap in the YAML. The reverse error (a real trading day wrongly listed as
+a holiday) is not detected by the backfill, because listed holidays are never
+fetched; it has to be caught by reviewing the YAML against the NSE circulars.
+UDiFF `NewBrdLotQty` checks lot sizes from 2024 on (`lot_size_mismatch` rows in
+the quality table).
 
 ## Consequences
 
