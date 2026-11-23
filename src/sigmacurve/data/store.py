@@ -1,0 +1,98 @@
+"""Provenance-carrying data store: immutable raw files plus curated Parquet under one root.
+
+Layout under the root:
+    raw/<source>/<yyyy>/<mm>/<filename>                       content-addressed by SHA-256
+    curated/<table>/<yyyy>/<mm>/part-<raw_file_id[:12]>.parquet
+
+Every curated row must carry the provenance columns in ``schema.REQUIRED_COLUMNS`` so any
+number can be traced back to the exact raw bytes it came from.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+
+import duckdb
+import pandas as pd
+
+from sigmacurve.data.schema import CURATED_TABLES, DAILY_BARS_COLUMNS, REQUIRED_COLUMNS
+
+
+class RawFileConflict(Exception):  # noqa: N818 - name fixed by the interface
+    """A raw file already exists at this path with different bytes."""
+
+
+@dataclass(frozen=True)
+class RawFile:
+    id: str  # SHA-256 hex digest of the bytes
+    path: Path
+    source: str
+    filename: str
+
+
+class DataStore:
+    def __init__(self, root: Path) -> None:
+        self.root = Path(root)
+
+    def write_raw(self, source: str, day: date, filename: str, content: bytes) -> RawFile:
+        """Store raw bytes. Same bytes again is a no-op; different bytes raise."""
+        digest = hashlib.sha256(content).hexdigest()
+        path = self.root / "raw" / source / f"{day.year:04d}" / f"{day.month:02d}" / filename
+        raw = RawFile(id=digest, path=path, source=source, filename=filename)
+        if path.exists():
+            if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                raise RawFileConflict(f"{path} already exists with different content")
+            return raw
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(content)
+        os.replace(tmp, path)
+        return raw
+
+    def read_raw(self, raw: RawFile) -> bytes:
+        return raw.path.read_bytes()
+
+    def write_curated(self, table: str, frame: pd.DataFrame) -> Path:
+        """Write a frame as Parquet partitioned by ts year/month; returns the first file path."""
+        missing = [c for c in (*REQUIRED_COLUMNS, "ts") if c not in frame.columns]
+        if missing:
+            raise ValueError(f"curated frame missing required columns: {', '.join(missing)}")
+        if frame.empty:
+            raise ValueError("refusing to write an empty curated frame")
+        ts = pd.to_datetime(frame["ts"])
+        subdirs = ts.dt.strftime("%Y/%m")
+        rids = frame["raw_file_id"].astype(str).str[:12]
+        written: list[Path] = []
+        for (subdir, rid), part in frame.groupby([subdirs, rids]):
+            path = self.root / "curated" / table / str(subdir) / f"part-{rid}.parquet"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            part.to_parquet(path, index=False)
+            written.append(path)
+        return written[0]
+
+    def query(self, sql: str) -> pd.DataFrame:
+        """Run SQL over a view per curated table; tables without files are empty views."""
+        con = duckdb.connect(":memory:")
+        try:
+            for table in CURATED_TABLES:
+                directory = self.root / "curated" / table
+                if any(directory.glob("**/*.parquet")):
+                    glob = (directory / "**" / "*.parquet").as_posix()
+                    con.execute(
+                        f"create view {table} as "
+                        f"select * from read_parquet('{glob}', union_by_name=true)"
+                    )
+                else:
+                    columns = (
+                        DAILY_BARS_COLUMNS if table == "daily_bars" else ("ts", *REQUIRED_COLUMNS)
+                    )
+                    empty = pd.DataFrame({c: pd.Series(dtype="object") for c in columns})
+                    con.register(f"_empty_{table}", empty)
+                    con.execute(f"create view {table} as select * from _empty_{table}")
+            return con.execute(sql).df()
+        finally:
+            con.close()

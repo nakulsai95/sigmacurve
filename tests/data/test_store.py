@@ -1,0 +1,78 @@
+"""DataStore: content-addressed raw files and provenance-carrying curated Parquet."""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from sigmacurve.data.schema import DATA_VERSION
+from sigmacurve.data.settings import Settings
+from sigmacurve.data.store import DataStore, RawFileConflict
+
+
+def minimal_daily_bars_frame() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "ts": [date(2025, 1, 2)],
+            "symbol": ["NIFTY"],
+            "instrument_type": ["FUT"],
+            "close": [23800.0],
+            "source": ["nse_bhavcopy"],
+            "ingested_at": [datetime(2025, 1, 3, tzinfo=UTC)],
+            "data_version": [DATA_VERSION],
+            "raw_file_id": ["a" * 64],
+        }
+    )
+
+
+def test_write_raw_same_bytes_is_idempotent(tmp_path: Path) -> None:
+    store = DataStore(tmp_path)
+    a = store.write_raw("nse_bhavcopy", date(2025, 1, 2), "fo02JAN2025bhav.csv.zip", b"abc")
+    b = store.write_raw("nse_bhavcopy", date(2025, 1, 2), "fo02JAN2025bhav.csv.zip", b"abc")
+    assert a == b
+    assert a.id == hashlib.sha256(b"abc").hexdigest()
+    assert a.path == tmp_path / "raw" / "nse_bhavcopy" / "2025" / "01" / "fo02JAN2025bhav.csv.zip"
+    assert store.read_raw(a) == b"abc"
+
+
+def test_write_raw_different_bytes_raises(tmp_path: Path) -> None:
+    store = DataStore(tmp_path)
+    store.write_raw("nse_bhavcopy", date(2025, 1, 2), "f.zip", b"abc")
+    with pytest.raises(RawFileConflict):
+        store.write_raw("nse_bhavcopy", date(2025, 1, 2), "f.zip", b"abd")
+
+
+def test_write_curated_requires_provenance_columns(tmp_path: Path) -> None:
+    store = DataStore(tmp_path)
+    with pytest.raises(ValueError, match="raw_file_id"):
+        store.write_curated("daily_bars", pd.DataFrame({"ts": [date(2025, 1, 2)]}))
+
+
+def test_write_curated_partitions_by_year_and_month(tmp_path: Path) -> None:
+    store = DataStore(tmp_path)
+    path = store.write_curated("daily_bars", minimal_daily_bars_frame())
+    assert path == tmp_path / "curated" / "daily_bars" / "2025" / "01" / f"part-{'a' * 12}.parquet"
+    assert path.exists()
+
+
+def test_query_reads_back_curated_rows(tmp_path: Path) -> None:
+    store = DataStore(tmp_path)
+    store.write_curated("daily_bars", minimal_daily_bars_frame())
+    out = store.query("select count(*) as n from daily_bars")
+    assert int(out["n"][0]) == 1
+
+
+def test_query_on_empty_table_returns_no_rows(tmp_path: Path) -> None:
+    store = DataStore(tmp_path)
+    assert store.query("select * from daily_bars").empty
+    assert "raw_file_id" in store.query("select * from daily_bars").columns
+
+
+def test_settings_default_and_env_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    assert Settings().data_root == Path("D:/sigmacurve-data")
+    monkeypatch.setenv("SIGMACURVE_DATA_ROOT", str(tmp_path))
+    assert Settings().data_root == tmp_path
