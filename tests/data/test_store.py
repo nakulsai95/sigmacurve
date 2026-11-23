@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -81,9 +82,14 @@ def test_query_on_empty_table_returns_no_rows(tmp_path: Path) -> None:
 
 def test_settings_default_and_env_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("SIGMACURVE_DATA_ROOT", raising=False)
-    assert Settings().data_root == Path("D:/sigmacurve-data")
-    monkeypatch.setenv("SIGMACURVE_DATA_ROOT", str(tmp_path))
-    assert Settings().data_root == tmp_path
+    if sys.platform == "win32":
+        assert Settings().data_root == Path("D:/sigmacurve-data")
+    else:
+        # The D:/ default is relative off Windows, so the validator must reject it.
+        with pytest.raises(ValueError, match="absolute"):
+            Settings()
+    monkeypatch.setenv("SIGMACURVE_DATA_ROOT", str(tmp_path / "root"))
+    assert Settings().data_root == tmp_path / "root"
 
 
 def test_has_curated_false_before_write_true_after(tmp_path: Path) -> None:
