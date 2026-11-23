@@ -127,3 +127,18 @@ def test_query_partition_reads_only_that_month(tmp_path: Path) -> None:
     assert list(pd.to_datetime(out["ts"]).dt.date) == [date(2025, 1, 2)]
     empty = store.query_partition("daily_bars", date(2025, 3, 1), "select * from daily_bars")
     assert empty.empty
+
+
+def test_write_curated_subdir_nests_below_table(tmp_path: Path) -> None:
+    store = DataStore(tmp_path)
+    path = store.write_curated("daily_bars", minimal_daily_bars_frame(), subdir="extra")
+    assert path == tmp_path / "curated" / "daily_bars" / "extra" / "2025" / "01" / (
+        f"part-{'a' * 12}.parquet"
+    )
+    assert store.has_curated("daily_bars", "a" * 64)
+    assert len(store.query("select * from daily_bars")) == 1
+
+
+def test_write_curated_rejects_nested_subdir(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="subdir"):
+        DataStore(tmp_path).write_curated("daily_bars", minimal_daily_bars_frame(), subdir="a/b")

@@ -79,11 +79,13 @@ class DataStore:
         partition_by: str = "ts",
         *,
         part_id: str | None = None,
+        subdir: str | None = None,
     ) -> Path:
         """Write a frame as Parquet partitioned by year/month of ``partition_by``.
 
         Files are named ``part-<raw_file_id[:12]>.parquet`` unless ``part_id`` is given, in
-        which case every file is ``part-<part_id>.parquet``. Each file is written to a
+        which case every file is ``part-<part_id>.parquet``. ``subdir`` (one path segment)
+        nests the files as ``curated/<table>/<subdir>/YYYY/MM/``. Each file is written to a
         ``.tmp`` sibling and renamed into place, so a crash never leaves a partial Parquet
         file that readers would pick up. Returns the first file path.
         """
@@ -92,15 +94,22 @@ class DataStore:
             raise ValueError(f"curated frame missing required columns: {', '.join(missing)}")
         if frame.empty:
             raise ValueError("refusing to write an empty curated frame")
+        if subdir is not None and (
+            not subdir or Path(subdir).name != subdir or subdir in {".", ".."}
+        ):
+            raise ValueError(f"subdir must be a single path segment, got {subdir!r}")
+        base = self.root / "curated" / table
+        if subdir is not None:
+            base = base / subdir
         ts = pd.to_datetime(frame[partition_by])
-        subdirs = ts.dt.strftime("%Y/%m")
+        months = ts.dt.strftime("%Y/%m")
         if part_id is None:
             names = frame["raw_file_id"].astype(str).str[:12]
         else:
             names = pd.Series(part_id, index=frame.index)
         written: list[Path] = []
-        for (subdir, name), part in frame.groupby([subdirs, names]):
-            path = self.root / "curated" / table / str(subdir) / f"part-{name}.parquet"
+        for (month, name), part in frame.groupby([months, names]):
+            path = base / str(month) / f"part-{name}.parquet"
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(path.name + ".tmp")
             part.to_parquet(tmp, index=False)

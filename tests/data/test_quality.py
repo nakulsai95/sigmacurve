@@ -152,3 +152,48 @@ def test_quality_report_includes_lot_size_check(
     assert set(rep["check"]) == {"missing_day", "lot_size_mismatch"}
     stored = tmp_store.query('select distinct "check" from data_quality')
     assert set(stored["check"]) == {"missing_day", "lot_size_mismatch"}
+
+
+def other_check_frame() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "ts": [date(2026, 1, 23)],
+            "symbol": ["NIFTY"],
+            "source": ["nse_chain"],
+            "check": ["other_check"],
+            "detail": ["kept"],
+            "source_ingested_at": [None],
+            "ingested_at": [datetime(2026, 1, 1, tzinfo=UTC)],
+            "data_version": ["test"],
+            "raw_file_id": ["e" * 64],
+        }
+    )
+
+
+def test_report_is_partitioned_by_check(tmp_store: DataStore) -> None:
+    seed_fut_days(tmp_store, [date(2026, 1, 23)])
+    write_quality_report(tmp_store, date(2026, 1, 23), date(2026, 1, 27))
+    files = list((tmp_store.root / "curated" / "data_quality").rglob("*.parquet"))
+    assert files
+    assert all(f.parent.parent.parent.name == "missing_day" for f in files)
+
+
+def test_report_keeps_other_checks(tmp_store: DataStore) -> None:
+    seed_fut_days(tmp_store, [date(2026, 1, 23)])
+    tmp_store.write_curated("data_quality", other_check_frame(), subdir="other_check")
+    other = tmp_store.root / "curated" / "data_quality" / "other_check"
+    assert list(other.rglob("*.parquet"))
+    write_quality_report(tmp_store, date(2026, 1, 23), date(2026, 1, 27))
+    write_quality_report(tmp_store, date(2026, 1, 23), date(2026, 1, 27))
+    assert list(other.rglob("*.parquet"))
+    checks = tmp_store.query('select "check", count(*) n from data_quality group by 1')
+    counts = dict(zip(checks["check"], checks["n"], strict=True))
+    assert counts["other_check"] == 1 and counts["missing_day"] > 0
+
+
+def test_report_replaces_legacy_unpartitioned_missing_day_files(tmp_store: DataStore) -> None:
+    legacy = other_check_frame().assign(check="missing_day")
+    tmp_store.write_curated("data_quality", legacy)  # old layout: data_quality/YYYY/MM
+    assert (tmp_store.root / "curated" / "data_quality" / "2026").exists()
+    write_quality_report(tmp_store, date(2026, 1, 23), date(2026, 1, 23))
+    assert not (tmp_store.root / "curated" / "data_quality" / "2026").exists()

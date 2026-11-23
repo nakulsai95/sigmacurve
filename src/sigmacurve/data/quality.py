@@ -27,6 +27,8 @@ CHECKED_SERIES: tuple[tuple[str, str], ...] = (
     ("INDIAVIX", "IDX"),
 )
 _SOURCE_BY_TYPE = {"FUT": "nse_bhavcopy", "IDX": "nse_index"}
+# Checks owned by write_quality_report; it replaces only these under curated/data_quality/<check>/.
+REPORT_CHECKS: tuple[str, ...] = ("missing_day", "lot_size_mismatch")
 
 
 def _days_present(
@@ -131,9 +133,16 @@ def write_quality_report(store: DataStore, start: date, end: date) -> pd.DataFra
     parts = [_missing_day_rows(store, start, end), check_lot_sizes(store, start, end)]
     found = [p for p in parts if not p.empty]
     report = pd.concat(found, ignore_index=True) if found else parts[0]
-    shutil.rmtree(store.root / "curated" / "data_quality", ignore_errors=True)
-    if not report.empty:
-        store.write_curated("data_quality", report)
+    table = store.root / "curated" / "data_quality"
+    # Files written before the table was partitioned by check sit directly under
+    # data_quality/YYYY/ and hold only missing_day rows; this report supersedes them.
+    for legacy in table.glob("[0-9][0-9][0-9][0-9]"):
+        shutil.rmtree(legacy)
+    for check in REPORT_CHECKS:
+        shutil.rmtree(table / check, ignore_errors=True)
+        rows = report[report["check"] == check]
+        if not rows.empty:
+            store.write_curated("data_quality", rows, subdir=check)
     return report
 
 
