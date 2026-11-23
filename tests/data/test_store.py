@@ -76,3 +76,11 @@ def test_settings_default_and_env_override(monkeypatch: pytest.MonkeyPatch, tmp_
     assert Settings().data_root == Path("D:/sigmacurve-data")
     monkeypatch.setenv("SIGMACURVE_DATA_ROOT", str(tmp_path))
     assert Settings().data_root == tmp_path
+
+
+def test_has_curated_false_before_write_true_after(tmp_path: Path) -> None:
+    store = DataStore(tmp_path)
+    assert not store.has_curated("daily_bars", "a" * 64)
+    store.write_curated("daily_bars", minimal_daily_bars_frame())
+    assert store.has_curated("daily_bars", "a" * 64)
+    assert not store.has_curated("daily_bars", "b" * 64)

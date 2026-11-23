@@ -56,14 +56,22 @@ class DataStore:
     def read_raw(self, raw: RawFile) -> bytes:
         return raw.path.read_bytes()
 
-    def write_curated(self, table: str, frame: pd.DataFrame) -> Path:
-        """Write a frame as Parquet partitioned by ts year/month; returns the first file path."""
-        missing = [c for c in (*REQUIRED_COLUMNS, "ts") if c not in frame.columns]
+    def has_curated(self, table: str, raw_file_id: str) -> bool:
+        """True if curated rows derived from this raw file already exist in the table."""
+        directory = self.root / "curated" / table
+        return any(directory.glob(f"**/part-{raw_file_id[:12]}.parquet"))
+
+    def write_curated(self, table: str, frame: pd.DataFrame, partition_by: str = "ts") -> Path:
+        """Write a frame as Parquet partitioned by year/month of ``partition_by``.
+
+        Returns the first file path.
+        """
+        missing = [c for c in (*REQUIRED_COLUMNS, partition_by) if c not in frame.columns]
         if missing:
             raise ValueError(f"curated frame missing required columns: {', '.join(missing)}")
         if frame.empty:
             raise ValueError("refusing to write an empty curated frame")
-        ts = pd.to_datetime(frame["ts"])
+        ts = pd.to_datetime(frame[partition_by])
         subdirs = ts.dt.strftime("%Y/%m")
         rids = frame["raw_file_id"].astype(str).str[:12]
         written: list[Path] = []
