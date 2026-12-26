@@ -125,3 +125,24 @@ def test_blank_date_for_selected_row_raises(raw: RawFile) -> None:
     body = HEADER + b"Nifty 50,,1,2,0.5,1.5,0,0,10\n"
     with pytest.raises(ValueError, match="ts"):
         parse_index_close(body, raw, symbols=("NIFTY",))
+
+
+def test_slash_dates_from_2015_archive_parse(raw: RawFile) -> None:
+    # NSE's index file used DD/MM/YYYY for a stretch of March to June 2015.
+    body = HEADER + b"CNX Nifty,10/06/2015,8022.4,8130.05,8022.4,8124.45,-22.15,-0.27,154431936\n"
+    df = parse_index_close(body, raw, symbols=("NIFTY",))
+    assert df["ts"].iloc[0] == date(2015, 6, 10)
+
+
+def test_mixed_date_separators_in_one_file_parse(raw: RawFile) -> None:
+    body = HEADER + (
+        b"CNX Nifty,10/06/2015,1,2,0.5,1.5,0,0,10\nIndia VIX,10-06-2015,1,2,0.5,1.5,0,0,\n"
+    )
+    df = parse_index_close(body, raw)
+    assert set(df["ts"]) == {date(2015, 6, 10)}
+
+
+def test_ambiguous_date_is_read_day_first(raw: RawFile) -> None:
+    body = HEADER + b"CNX Nifty,05/06/2015,1,2,0.5,1.5,0,0,10\n"
+    df = parse_index_close(body, raw, symbols=("NIFTY",))
+    assert df["ts"].iloc[0] == date(2015, 6, 5)

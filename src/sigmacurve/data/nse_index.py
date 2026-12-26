@@ -61,7 +61,9 @@ def parse_index_close(
             raise ValueError(f"index {symbol} not found in file")
 
     close = _numbers(src[c["close"]])
-    ts = pd.to_datetime(src[c["ts"]].str.strip(), format="%d-%m-%Y")
+    # NSE wrote DD/MM/YYYY for part of 2015 and DD-MM-YYYY otherwise; both are day first.
+    raw_ts = src[c["ts"]].str.strip().str.replace("/", "-", regex=False)
+    ts = pd.to_datetime(raw_ts, format="%d-%m-%Y")
     for column, values in (("ts", ts), ("close", close)):
         if values.isna().any():
             bad = sorted(src.loc[values.isna(), "_symbol"])
